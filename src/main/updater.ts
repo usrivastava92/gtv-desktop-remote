@@ -119,7 +119,7 @@ function publishUpdaterStatus() {
   }
 }
 
-function getDialogParentWindow(): BrowserWindow | undefined {
+function getDialogParentWindow(): Electron.BrowserWindow | undefined {
   const focused = BrowserWindow.getFocusedWindow();
   if (focused && !focused.isDestroyed()) {
     return focused;
