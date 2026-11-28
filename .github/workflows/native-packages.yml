@@ -1,0 +1,54 @@
+name: Native desktop packages
+
+# Build-only: no release token, release environment, tag, or publishing step.
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'assets/icons/**'
+      - 'scripts/**'
+      - 'tests/unit/main/**'
+      - 'package.json'
+      - 'yarn.lock'
+      - '.yarn/**'
+      - '.github/workflows/native-packages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+            extension: exe
+          - os: ubuntu-24.04
+            platform: linux
+            extension: deb
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: corepack enable
+      - run: yarn install --immutable
+      - name: Deterministic portability and discovery checks
+        run: yarn test tests/unit/main/googleDiscovery.test.ts tests/unit/main/desktopPolicy.test.ts tests/unit/main/manualUpdater.test.ts
+      - name: Build native installer without publishing
+        run: yarn dist:${{ matrix.platform }}
+        env:
+          # CI packages are unsigned validation artifacts, not a signed release.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: experimental-${{ matrix.platform }}-x64
+          path: release/*.${{ matrix.extension }}
+          if-no-files-found: error
+          retention-days: 7

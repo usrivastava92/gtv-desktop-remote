@@ -112,8 +112,7 @@ export class AppHarness {
         schemaVersion: 1,
         pairingPort: this.tv.pairingPort,
         remotePort: this.tv.remotePort,
-        discoveryCommand: path.join(repository, 'tests/integration/fixtures/bin/dns-sd.cjs'),
-        discoveryStatePath: this.tv.discoveryStatePath,
+        nativeDiscovery: { mdnsPort: this.tv.mdnsPort, ssdpPort: this.tv.mdnsPort },
         systemStatePath: path.join(this.profile, 'system.json'),
         dialogStatePath: path.join(this.profile, 'dialogs.json'),
       })
@@ -353,7 +352,6 @@ export const test = base.extend<{ harness: AppHarness }>({
     try {
       tv = await createTvEmulator({
         start: false,
-        discoveryStatePath: path.join(profile, 'discovery.json'),
       });
       harness = new AppHarness(profile, tv);
       await harness.initialize();

@@ -33,6 +33,7 @@ import type { UpdaterStatus } from './types';
  */
 export interface InvokeMethodMap {
   getPreferences: 'preferencesGet';
+  reportError: 'telemetryError';
   changePreference: 'preferencesChange';
   setShortcutCapture: 'preferencesShortcutCapture';
   bootstrap: 'deviceBootstrap';

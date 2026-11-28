@@ -1,14 +1,16 @@
 import { randomInt, X509Certificate } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, mkdir, writeFile, readFile, rm, rename, rmdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, rmdir } from 'node:fs/promises';
 import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { createServer } from 'node:tls';
 import type { Server, TLSSocket } from 'node:tls';
 
 import forge from 'node-forge';
 
+import { createDiscoveryResponder } from './discovery';
+import type { DiscoveryResponder } from './discovery';
 import { TvModel } from './model';
 import type { TvState, VoiceExpectation } from './model';
 import { pairingChallenge, matchesSecret } from './secret';
@@ -45,7 +47,6 @@ export type FaultMode =
 export interface TvEmulatorOptions {
   start?: boolean;
   host?: string;
-  discoveryStatePath?: string;
   voice?: VoiceExpectation;
 }
 export interface ProtocolTrace {
@@ -96,7 +97,11 @@ export class TvEmulator extends EventEmitter {
   get remotePort(): number {
     return this.ports[1];
   }
-  readonly discoveryStatePath: string;
+  private discovery?: DiscoveryResponder;
+  get mdnsPort(): number {
+    if (!this.discovery) throw new Error('Discovery responder is not running');
+    return this.discovery.port;
+  }
   pairingCode = '';
   readonly traces: ProtocolTrace[] = [];
   private readonly credentials: { cert: string; key: string };
@@ -121,8 +126,6 @@ export class TvEmulator extends EventEmitter {
   ) {
     super();
     this.host = options.host ?? '127.0.0.1';
-    this.discoveryStatePath =
-      options.discoveryStatePath ?? join(temporaryDirectory, 'discovery.json');
     this.credentials = certificate();
     this.certificatePem = this.credentials.cert;
     this.model = new TvModel(options.voice);
@@ -164,6 +167,7 @@ export class TvEmulator extends EventEmitter {
       }
       if (!emulator.endpointLease) throw new Error('no free TV emulator endpoint pair');
       await emulator.closeListeners();
+      emulator.discovery = await createDiscoveryResponder();
       await emulator.setDiscovery([
         {
           name: 'Synthetic Google TV',
@@ -549,21 +553,10 @@ export class TvEmulator extends EventEmitter {
     return promise;
   }
   async setDiscovery(records: DiscoveryRecord[], options: DiscoveryOptions = {}): Promise<void> {
-    await mkdir(dirname(this.discoveryStatePath), { recursive: true });
-    const temporaryPath = `${this.discoveryStatePath}.next`;
-    await writeFile(
-      temporaryPath,
-      JSON.stringify({
-        schemaVersion: 1,
-        records: records.map((record) => ({ port: this.remotePort, host: this.host, ...record })),
-        ...options,
-      }) + '\n'
+    this.discovery?.set(
+      records.map((record) => ({ port: this.remotePort, host: this.host, ...record })),
+      options
     );
-    await rename(temporaryPath, this.discoveryStatePath);
-  }
-  async writeDiscoveryState(path: string): Promise<void> {
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, await readFile(this.discoveryStatePath));
   }
   async setFault(mode: FaultMode): Promise<void> {
     const previous = this.fault;
@@ -646,6 +639,7 @@ export class TvEmulator extends EventEmitter {
     this.emit('disposed');
     try {
       await this.closeListeners();
+      await this.discovery?.close();
     } finally {
       if (this.endpointLease) {
         await rmdir(this.endpointLease);

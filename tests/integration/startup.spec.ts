@@ -245,13 +245,23 @@ test('TRAY-SHOW-HIDE: real installed native menu callbacks control actual window
 }) => {
   const hidden = await h.trayAction('hide-remote');
   expect(hidden.id).toBe('hide-remote');
-  expect(
-    await h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible())
-  ).toBe(false);
+  await expect
+    .poll(() =>
+      h.app.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0];
+        return process.platform === 'darwin' ? !window.isVisible() : window.isMinimized();
+      })
+    )
+    .toBe(true);
   const shown = await h.trayAction('show-remote');
   expect(shown.id).toBe('show-remote');
   await expect
-    .poll(() => h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()))
+    .poll(() =>
+      h.app.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0];
+        return window.isVisible() && !window.isMinimized();
+      })
+    )
     .toBe(true);
   expect((await h.api('bootstrap')).deviceState.status).toBe('idle');
 });

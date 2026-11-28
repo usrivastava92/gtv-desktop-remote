@@ -6,7 +6,7 @@ This document is for developers working on GTV Desktop Remote locally. It covers
 
 ## Prerequisites
 
-- macOS for the desktop app; Linux/Xvfb is supported for mandatory functional CI. Full local macOS IP-migration testing requires an operator-assigned `127.0.0.2` loopback alias; the runner never changes OS networking or skips that case.
+- macOS, Windows 11 x64 or Ubuntu 24.04 amd64 GNOME for native development/packaging. Windows/Linux still need native installer/runtime and physical-TV acceptance; Linux/Xvfb CI is not desktop/hardware certification. Full local macOS IP-migration testing requires an operator-assigned `127.0.0.2` loopback alias; the runner never changes OS networking.
 - Node.js with Corepack-enabled Yarn
 - Compatible Google TV/Android TV, Apple TV and Fire TV devices on the same trusted LAN for physical-device interoperability checks; automated functional regression tests require no TV.
 - Android TV Remote Service for Google hardware checks; Apple/Fire local-network remote services for their checks. Multicast/guest-network restrictions can prevent discovery and connection.
@@ -31,6 +31,7 @@ This starts:
 - Vite for the renderer
 - TypeScript watch compilation for the Electron process
 - Electron once the required bundles are ready
+- `dev:capture` and `clean` use portable Node commands. Watch development uses the empty TypeScript telemetry fallback; reporting remains unavailable unless the public config writer is explicitly run after compilation.
 
 ## Type Checking
 
@@ -86,11 +87,21 @@ Create a local unpacked app bundle for smoke testing:
 yarn pack
 ```
 
-Create local macOS distributables without publishing:
+Create native distributables without publishing (run on the matching OS after a fresh dependency install):
 
 ```bash
 yarn dist:mac
+yarn dist:win    # Windows x64 NSIS
+yarn dist:linux  # Ubuntu amd64 DEB
 ```
+
+All packaging commands pass `--publish never`. `native-packages.yml` runs focused policy/discovery tests and builds unsigned experimental Windows/Linux workflow artifacts with read-only permissions; it cannot publish. Do not copy macOS node_modules to another OS.
+
+Windows retains the appId, uses current-user NSIS, ICO artwork and Start Menu/Desktop shortcuts, and preserves data during upgrade/uninstall. Electron-builder 26 supports ordinary certificate signing via `CSC_LINK` / `CSC_KEY_PASSWORD` and `win.signtoolOptions`, or separately configured Azure Trusted Signing (`win.azureSignOptions`). No publisher credentials/accounts were configured here. The gated workflow maps production `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` secrets and requires a genuine Windows signature; missing publisher setup prevents publication, not implementation or unsigned build-only CI. Validate publisher/timestamp natively; valid signing does not guarantee immediate SmartScreen reputation.
+
+Linux targets Ubuntu 24.04 GNOME amd64 DEB with matching t64 desktop/audio dependencies, libsecret, GNOME Keyring and session D-Bus. `desktopName`, executable and `syncDesktopName` coordinate launcher identity. Tray/global shortcuts are optional (Wayland best-effort); production never selects `basic_text` or disables the sandbox. Check apt installation, tray-free launcher access, locked/unlocked keyring behavior, and Xorg/native Wayland separately. Package dependencies alone do not establish a functioning session.
+
+Non-Mac hide means minimize, last-window close quits, and File → Quit is available. macOS retains its menu-bar/Dock policy and ZIP update/rollback. Non-Mac updates open the compatible NSIS/DEB in a browser for manual upgrade; login integration is unavailable. Microphone messaging follows the OS; only Google advertises voice.
 
 ## Resetting Local App State
 
@@ -217,6 +228,22 @@ pass with the proposed dependency under Electron, not just stock Node.
   the complete Electron guardrail; separately repeat physical pairing/reconnect
   checks for both providers. A local receiver is not a substitute for hardware.
 
+## Optional remote reporting
+
+Reporting is not required for startup or TV controls. Existing preferences hold independent default-off usage/error consent; missing/corrupt consent is off. Missing public build configuration disables that stream. Isolated integration fixtures force both streams unavailable.
+Withdrawal disables the runtime stream immediately, ahead of any blocked preference-write queue. A failed save retains the off state for this run and explicitly warns that the old saved opt-in may still apply after restart; persistent withdrawal requires a successful save. Enabling requires successful persistence, and an older pending enable cannot resurrect consent withdrawn in the meantime.
+
+After main compilation, `yarn telemetry:config` writes **only** generated `dist-electron/main/telemetryBuildConfig.js` from public `GTV_APTABASE_APP_KEY` (`A-EU-…`/`A-US-…`), `GTV_SENTRY_DSN` (HTTPS hosted `*.sentry.io` DSN), and `GTV_RELEASE_CHANNEL` (`stable`, `beta`, otherwise `unknown`). `yarn build` runs main tsc → writer → Vite; the tracked TypeScript fallback stays empty, so watch development/compile without the writer cannot accidentally enable reporting. Re-run the writer after compilation when changing public keys. Missing keys disable the stream. Never package a private Sentry auth token or add it to the writer allowlist.
+
+Two thin replaceable adapters, not a framework:
+
+- Aptabase uses direct hosted HTTPS `/api/v0/event`, audited against `@aptabase/electron` 0.3.1's protocol. That SDK is deliberately **not installed**: before-ready-only initialization, generic IPC/protocol hooks and no withdrawal lifecycle violate this app's boundary. No custom receiver is used. Metadata is timestamp, sessionId rotating each UTC day/withdrawal/restart, appVersion/coarse osName, isDebug=false and sdkVersion=gtv-direct@1; properties are schema/channel/family only. `telemetry-usage.json` stores first-activation/UTC-day suppression, not payloads, with at most four pending writes. Accepted IP/User-Agent daily identity and up-to-five-year retention mean delivered events, not unique installations/people/uninstalls; individual deletion is unavailable.
+- Exact `@sentry/electron` **7.14.0** uses an isolated NodeClient, not `sdk.init`: no default integrations, global handlers, Electron IPC/native collector or OpenTelemetry initialization. Only categories/process/release and up to eight canonical app filename/line/column frames (renderer bundles become `renderer.js`), plus bounded enum renderer-exit reasons, are permitted. No arbitrary exception messages, paths, TV data, dumps, breadcrumbs, logs/metrics, replay, traces, outcomes, sessions or enrichment. The Developer plan currently advertises a **30-day lookback**, not a guarantee that all copies/backups are deleted after 30 days. Operators must verify current project terms, retention, access and quotas.
+
+Each app-owned transport allows at most two in-flight requests, a five-second timeout and 16 KiB payloads, with no retries/backlog. Errors are capped at ten/minute. Withdrawal aborts best-effort and invalidates pending generations; delivered bytes cannot be recalled. SDK/network failures must not reject app actions or delay startup/controls. Local logs, metrics and captures are never reporting inputs.
+
+No accounts or real uploads were created/performed here. Source-map uploads are not enabled. If added deliberately later, use private CI-only `SENTRY_AUTH_TOKEN`, release `gtv-desktop-remote@<appVersion>`, and matching canonical `app:///` filenames. Do not claim native crash coverage, population crash-free rates or symbolication from category-only reports.
+
 ## Debug Telemetry
 
 The app contains command and transport tracing that is useful during debugging.
@@ -304,10 +331,7 @@ private keys. A screenshot code alone cannot reproduce the certificate-bound has
 - Renderer source: `src/renderer`
 - Electron main and preload source: `src/main`
 - Shared cross-process types: `src/shared`
-- DNS-SD TXT parsing and presentation decoding: `src/backend/discovery/dnsSdEncoding.ts`.
-  TXT values are decoded once, and raw whitespace stays within a value until the
-  next key boundary. Native browse instance names are already raw UTF-8 and are
-  never presentation-decoded, including when used as a fallback device name.
+- Portable Google mDNS discovery: `src/main/device/discovery.ts` with pinned `bonjour-service`; raw TXT requires no shell-presentation decoding. Instance/host hash inputs, MAC/Cast identities and advertised ports retain existing merge semantics. One three-second concurrent browse closes browsers/sockets on timeout/error/cancel. The inspected Google library API lacks cancellation/error cleanup and changes display-name selection, so it was not used. Production adds no DNS protocol stack. Integration tests use independent loopback DNS responses instead of a `dns-sd` subprocess.
 - Packaging output: `release`
 
 ## Release Workflow
@@ -381,6 +405,14 @@ exist only in temporary local repositories. CI checks that dry-runs leave refs u
 The production `Release` workflow remains manual-only with the existing actor
 allow-list and production-environment approval gates.
 
+### Unreleased v3 implementation changes
+
+- Portable Google mDNS replaces the active `dns-sd` subprocess while retaining remote/Cast/ADB identities and ports. Fire DIAL readiness and credential fail-closed behavior are unchanged.
+- Windows x64 NSIS/Ubuntu amd64 DEB targets/icons, portable scripts, tray-independent non-Mac access and manual updates. Native build-only CI never publishes.
+- Independent default-off usage/error consent, thin hosted Aptabase/Sentry adapters, public build configuration and bounded failure isolation. No native dumps or raw diagnostic forwarding.
+- The existing manually authorized release builds all approved desktop targets, retaining actor/environment approval and requiring genuine Windows publisher signing before publication. Missing signing setup cannot silently drop Windows/Linux artifacts. No workflow was dispatched here.
+- Native installer/runtime, signing/notarization, microphone/privacy prompts, keyring/session and physical-TV interoperability remain unverified for these changes. No physical experiments/publication were performed.
+
 ### v3 release acceptance checklist
 
 The checklist records remaining acceptance gates; the partial local results below
@@ -389,7 +421,7 @@ version/architecture, TV model/firmware, install method and sanitized evidence f
 each run. Physical verification is explicitly deferred by the user. Do not publish
 without separate owner authorization; CI is still pending.
 
-Current local preparation evidence (not CI or physical-TV acceptance):
+Prior PR179 preparation evidence (historical, not verification of subsequent portability/reporting changes):
 
 - Typecheck, formatting and all 473 unit tests across 38 files passed. Lint passed
   with zero errors and 16 existing warnings.
@@ -479,9 +511,8 @@ along with full installed-package/architecture acceptance.
 
 - The `CI` workflow validates install, typecheck, lint, format, and build for
   every push and pull request.
-- The `Release` workflow only runs on manual dispatch and is responsible for
-  building the macOS DMG + ZIP, running semantic-release, and updating the
-  Homebrew tap.
+- `Native desktop packages` builds experimental Windows/Linux artifacts on matching runners with focused policy/discovery checks and no publishing capability.
+- `Release` stays manual and approval-gated. It builds macOS DMG/ZIP, signed Windows x64 NSIS and Ubuntu amd64 DEB, then attaches them to the same authorized release and updates Homebrew. Missing Windows signing setup fails packaging and prevents publication; build-only native CI does not require signing.
 
 ### Who can trigger a release
 

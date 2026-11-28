@@ -109,6 +109,8 @@ describe('launch and shortcut preferences', () => {
     expect(JSON.parse(await readFile(environment.file, 'utf8'))).toEqual({
       shortcut: 'Control+Shift+R',
       launchAtLogin: true,
+      usageReporting: false,
+      errorReporting: false,
     });
     environment.registered.clear();
     const restarted = environment.create();
@@ -328,6 +330,8 @@ describe('launch and shortcut preferences', () => {
     expect(JSON.parse(await readFile(environment.file, 'utf8'))).toEqual({
       shortcut: DEFAULT_SHOW_HIDE_SHORTCUT,
       launchAtLogin: false,
+      usageReporting: false,
+      errorReporting: false,
     });
     environment.registered.clear();
     const restarted = environment.create();
@@ -348,6 +352,8 @@ describe('launch and shortcut preferences', () => {
     expect(JSON.parse(await readFile(environment.file, 'utf8'))).toEqual({
       shortcut: DEFAULT_SHOW_HIDE_SHORTCUT,
       launchAtLogin: true,
+      usageReporting: false,
+      errorReporting: false,
     });
     expect((await controller.change({ launchAtLogin: false })).error).toContain(
       'could not be read'
@@ -373,6 +379,28 @@ describe('launch and shortcut preferences', () => {
     expect(JSON.parse(await readFile(environment.file, 'utf8'))).toEqual({
       shortcut: 'Control+R',
       launchAtLogin: true,
+      usageReporting: false,
+      errorReporting: false,
+    });
+  });
+
+  it('persists independent default-off consent and withdrawal across restart', async () => {
+    const environment = setup();
+    const controller = environment.create();
+    await controller.initialize();
+    expect(controller.getState()).toMatchObject({ usageReporting: false, errorReporting: false });
+    await controller.change({ usageReporting: true });
+    expect(controller.getState().errorReporting).toBe(false);
+    await controller.change({ errorReporting: true });
+    environment.registered.clear();
+    const restarted = environment.create();
+    await restarted.initialize();
+    expect(restarted.getState()).toMatchObject({ usageReporting: true, errorReporting: true });
+    await restarted.change({ usageReporting: false });
+    await restarted.change({ errorReporting: false });
+    expect(JSON.parse(await readFile(environment.file, 'utf8'))).toMatchObject({
+      usageReporting: false,
+      errorReporting: false,
     });
   });
 });

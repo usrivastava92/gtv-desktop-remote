@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import type { AppPreferences, PreferenceChange } from '../shared/preferences';
+import { REPORTING_PRIVACY_POLICY_URL } from '../shared/telemetry';
 
 import { getDesktopApi } from './api';
 import { shortcutLabel } from './lib/shortcut';
@@ -35,6 +36,13 @@ export function Preferences({ onClose, children }: { onClose: () => void; childr
   }, []);
 
   async function change(value: PreferenceChange) {
+    const previous = preferences;
+    // Withdrawal takes effect in main before persistence; reflect it while storage is pending.
+    if ('usageReporting' in value && !value.usageReporting) {
+      setPreferences((state) => (state ? { ...state, usageReporting: false } : state));
+    } else if ('errorReporting' in value && !value.errorReporting) {
+      setPreferences((state) => (state ? { ...state, errorReporting: false } : state));
+    }
     setBusy(true);
     setError(null);
     setSaved(false);
@@ -47,6 +55,7 @@ export function Preferences({ onClose, children }: { onClose: () => void; childr
         setSaved(true);
       }
     } catch (reason) {
+      setPreferences(previous);
       setError(reason instanceof Error ? reason.message : 'Settings could not be saved.');
     } finally {
       setBusy(false);
@@ -139,6 +148,64 @@ export function Preferences({ onClose, children }: { onClose: () => void; childr
                     {preferences.launchAtLoginError}
                   </p>
                 ) : null}
+              </div>
+            </section>
+            <section className="ui-settings-group" aria-labelledby="privacy-heading">
+              <h3 id="privacy-heading" className="ui-settings-section-label">
+                Optional reporting
+              </h3>
+              <div className="ui-settings-card">
+                <label className="ui-settings-toggle">
+                  <span>Share basic usage statistics</span>
+                  <input
+                    type="checkbox"
+                    checked={preferences.usageReporting}
+                    disabled={busy || recording}
+                    onChange={(event) => {
+                      void change({ usageReporting: event.target.checked });
+                    }}
+                  />
+                </label>
+                <p className="ui-settings-copy">Share app version, OS and TV-family usage.</p>
+                <p role="status" className="ui-settings-copy">
+                  {!preferences.usageReportingAvailable
+                    ? 'Usage reporting is not configured.'
+                    : preferences.usageReporting
+                      ? 'Usage reporting enabled (best effort).'
+                      : 'Usage reporting off.'}
+                </p>
+                <label className="ui-settings-toggle">
+                  <span>Share JavaScript error reports</span>
+                  <input
+                    type="checkbox"
+                    checked={preferences.errorReporting}
+                    disabled={busy || recording}
+                    onChange={(event) => {
+                      void change({ errorReporting: event.target.checked });
+                    }}
+                  />
+                </label>
+                <p className="ui-settings-copy">
+                  Share sanitized JavaScript errors to help fix bugs.
+                </p>
+                <p role="status" className="ui-settings-copy">
+                  {!preferences.errorReportingAvailable
+                    ? 'Error reporting is not configured.'
+                    : preferences.errorReporting
+                      ? 'Error reporting enabled (best effort).'
+                      : 'Error reporting off.'}
+                </p>
+                <p className="ui-settings-copy">
+                  Optional and off by default.{' '}
+                  <a
+                    href={REPORTING_PRIVACY_POLICY_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline"
+                  >
+                    Privacy policy
+                  </a>
+                </p>
               </div>
             </section>
             <form

@@ -18,6 +18,7 @@
  * `./types` so the contract stays in sync with the DTOs.
  */
 import type { AppPreferences, PreferenceChange, PreferenceResult } from './preferences';
+import type { SafeError } from './telemetry';
 import type {
   BootstrapState,
   CommandDispatchRequest,
@@ -42,6 +43,7 @@ export const INVOKE_CHANNELS = Object.freeze({
   preferencesGet: 'preferences:get',
   preferencesChange: 'preferences:change',
   preferencesShortcutCapture: 'preferences:shortcutCapture',
+  telemetryError: 'telemetry:error',
   deviceBootstrap: 'device:bootstrap',
   deviceScan: 'device:scan',
   deviceSave: 'device:save',
@@ -79,6 +81,7 @@ export interface InvokeContract {
   preferencesGet: { args: []; res: AppPreferences };
   preferencesChange: { args: [PreferenceChange]; res: PreferenceResult };
   preferencesShortcutCapture: { args: [boolean]; res: PreferenceResult };
+  telemetryError: { args: [SafeError]; res: undefined };
   deviceBootstrap: { args: []; res: BootstrapState };
   deviceScan: { args: []; res: DiscoveredDevice[] };
   deviceSave: { args: [DeviceDraft]; res: SavedDevice[] };
@@ -116,6 +119,7 @@ const _parity: _ContractParityCheck = true;
 
 export const EVENT_CHANNELS = Object.freeze({
   updaterStatusChanged: 'updater:statusChanged',
+  telemetryConsent: 'telemetry:consent',
 } as const);
 
 export type EventChannelKey = keyof typeof EVENT_CHANNELS;
@@ -123,6 +127,7 @@ export type EventChannelName = (typeof EVENT_CHANNELS)[EventChannelKey];
 
 export interface EventContract {
   updaterStatusChanged: UpdaterStatus;
+  telemetryConsent: boolean;
 }
 
 type _EventParityCheck =

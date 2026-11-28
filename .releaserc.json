@@ -41,6 +41,14 @@
           {
             "path": "zip-artifacts/*-mac-x64.zip",
             "label": "macOS - Intel (x64) - ZIP"
+          },
+          {
+            "path": "desktop-artifacts/*-win-x64.exe",
+            "label": "Windows x64 - beta NSIS installer"
+          },
+          {
+            "path": "desktop-artifacts/*-linux-x64.deb",
+            "label": "Ubuntu 24.04 amd64 - beta DEB"
           }
         ],
         "successComment": false,

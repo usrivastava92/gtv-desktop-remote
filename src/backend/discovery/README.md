@@ -1,7 +1,7 @@
 # `discovery/` - device discovery
 
-`DiscoveryService` aggregates one provider per device kind. The Android TV
-provider shells out to `dns-sd`; tests feed recorded stdout fixtures into
-the parser so they never spawn a subprocess.
-
-PR-4 introduces `androidTvDiscovery.ts` and `DiscoveryService`.
+Google discovery lives in `src/main/device/discovery.ts`, using pinned portable
+`bonjour-service` rather than an OS subprocess. Raw TXT identities and advertised
+ports feed the existing remote/Cast/ADB host merge and saved-ID matching.
+Deterministic collector tests cover timeout/cancellation/dedup; integration fixtures
+answer real loopback DNS queries without requiring a TV or querying a real NIC.

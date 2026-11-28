@@ -12,6 +12,10 @@ const preferences: AppPreferences = {
   launchAtLogin: false,
   launchAtLoginError: null,
   launchAtLoginSupported: false,
+  usageReporting: false,
+  errorReporting: false,
+  usageReportingAvailable: false,
+  errorReportingAvailable: false,
 };
 
 function setup() {

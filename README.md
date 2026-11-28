@@ -42,7 +42,7 @@
 
 ## Overview
 
-GTV Desktop Remote is a macOS menubar app for compatible Google TV/Android TV, Apple TV, and Fire TV devices on your local network.
+GTV Desktop Remote controls compatible Google TV/Android TV, Apple TV, and Fire TV devices on your local network. It retains the macOS menu-bar experience and adds Windows x64 and Ubuntu 24.04 amd64 installer targets; Windows/Linux packages remain experimental until native installer, microphone and real-TV checks are completed.
 
 - **Network scan** - discovers supported platforms and labels each device
 - **Saved pairing** - platform-specific pairing with reconnect credentials retained across launches
@@ -78,6 +78,8 @@ pill when not yet connected, with the textual connection status available in its
 “Supported” describes implemented provider capabilities, not a guarantee for every
 TV model, app or firmware. Unsupported controls are disabled.
 
+Desktop targets: existing macOS DMG/ZIP; Windows 11 x64 NSIS; Ubuntu 24.04 LTS amd64 GNOME DEB (Xorg and Wayland). Other architectures/distributions/desktops and IPv6-only/routed discovery are not claimed. Windows/Linux taskbar/launcher access does not require a tray icon or global shortcut. Wayland shortcuts are best-effort; launch at login is macOS-only. Google discovery uses portable JavaScript mDNS, not Apple's `dns-sd` command or a Bonjour installation.
+
 For DIAL-discovered Fire TVs, explicit Pair and Connect launch the remote service
 and wait for its native TCP port before HTTPS. Scanning never activates it.
 **Use Fire TV only on a trusted LAN:** HTTPS accepts self-signed receiver
@@ -91,6 +93,7 @@ fallback. After both Apple PIN stages, macOS may request Keychain permission to
 save credentials. This is not a request for your Apple account password.
 Google TV retains its existing PEM certificate/private-key store; these PEM files
 are **not** encrypted by `safeStorage`.
+On Windows, Apple/Fire credential encryption uses DPAPI. Linux requires an active, unlocked Secret Service (GNOME Keyring on the Ubuntu baseline), not just an installed library. Missing/locked secure storage and Electron's `basic_text` backend fail closed rather than writing plaintext.
 
 Upgrading keeps the **GTV Remote** app name, bundle identity, repository, installer
 names and `~/Library/Application Support/GTV Remote` data location. Existing
@@ -149,20 +152,26 @@ brew install --cask usrivastava92/tap/gtv-desktop-remote
 
 The Homebrew cask removes the quarantine flag automatically during install and prints fallback steps if macOS still blocks launch.
 
-> **Requirement:** macOS and a compatible TV on the same trusted local network. Google TV/Android TV requires Android TV Remote Service; Apple TV and Fire TV require their supported local-network remote services. Discovery can be blocked by guest-network isolation or multicast restrictions.
+When Windows/Linux beta installers are supplied on the release page:
+
+- **Windows 11 x64:** run the `.exe` NSIS installer as an ordinary user. It creates Start Menu/Desktop shortcuts. Upgrades preserve devices/preferences; uninstall retains app data. Publisher signing setup and native acceptance remain outstanding for this work. Build-only CI artifacts are unsigned, not supported releases. Do not disable SmartScreen or Defender.
+- **Ubuntu 24.04 amd64 GNOME:** install the downloaded DEB with `sudo apt install ./<downloaded-filename>.deb` so apt resolves dependencies, then open GTV Remote from the application launcher. An unlocked GNOME Keyring/session D-Bus is required for Apple/Fire credentials. No tray extension or sandbox-disabling flag is required by the app.
+- **Updates:** Settings and the application menu offer browser downloads. Quit the app, then reinstall the Windows installer or upgrade the DEB with apt. Non-Mac automatic installation/rollback is unavailable; normal upgrades retain data.
+
+> **Requirement:** a compatible TV on the same trusted local IPv4 network. Google TV/Android TV requires Android TV Remote Service; Apple TV/Fire TV require their local-network services. Guest isolation, multicast restrictions and OS firewall permissions can prevent discovery/connection. Shipped control/discovery paths do not use external Node, Python, ADB, ffmpeg or Bonjour executables.
 
 ---
 
 ## Getting Started
 
-1. Launch the app - it appears in your menu bar.
+1. Launch the app - use the macOS menu-bar icon, Windows taskbar/Start Menu, or Linux application launcher.
 2. The app scans your network for compatible devices.
 3. Select your TV from the device list.
 4. If not yet paired, click **Start Pairing**. Google TV uses six hexadecimal characters; Apple TV asks for an AirPlay four-digit PIN followed by a **new** Companion four-digit PIN; Fire TV asks for one four-digit PIN. Always enter the code currently displayed for that stage.
 5. Click **Continue** after entering each pairing code. After the final stage, the app connects automatically so you can use the remote.
 
 The app remembers paired devices for future connections. Reconnect can still fail
-if a TV revokes pairing, its service is unavailable, or macOS denies credential
+if a TV revokes pairing, its service is unavailable, or the OS denies credential
 access. Do not enter an Apple account password into a TV PIN field.
 
 ### Remote appearance
@@ -177,6 +186,8 @@ On first launch, a dismissible **Welcome to GTV Remote** hint explains where the
 - Click the menu-bar icon to show or hide the remote, or use the global shortcut shown in the welcome hint.
 - The remote stays visible when you click away or switch apps. Hide it explicitly with the menu-bar icon or global shortcut.
 - Right-click the menu-bar icon for **Show Remote**, **Hide Remote**, and **Quit**. Choose **Quit** to exit completely, rather than just hide the window.
+
+On **Windows/Linux**, the window stays in the taskbar/dock. **Hide Remote** minimizes it; restoring it or relaunching from the system launcher brings it back. The tray is supplemental. **File → Quit** exits explicitly; closing the last window also quits. A failed global shortcut never prevents launcher access.
 
 ---
 
@@ -211,6 +222,16 @@ Settings replaces the remote or device list while open. Click the circular **Bac
 Click the gear at the far right of the device, pairing, or remote header to open **Settings**. Enable or disable **Launch at login** in the installed macOS app; development Electron is never added to Login Items. It is off by default, and macOS **System Settings → General → Login Items** remains authoritative. Opening Settings refreshes the current macOS state, including external changes made while the app is running, without re-enabling a disabled item. If macOS readback fails, the toggle shows an unknown state and an error; reopen Settings to retry.
 
 Click or focus the show/hide shortcut control, then press and release the actual keys and click **Save**. For example, hold Control and Option and press G on Mac to record **Ctrl+Opt+G** (**Ctrl+Alt+G** on Windows), then release G to finish recording. Meta is displayed as **Cmd** on Mac and **Win** on Windows. Use modifiers plus a letter, digit, or F1–F24; at least one modifier must be other than Shift. Modifier presses preview the combination; unsupported keys explain what is supported. After a supported chord is pressed, the control previews it and asks you to release the keys; recording finishes only when that chord's letter, digit, or function key is released. **Escape** cancels recording without closing Settings; **Tab**, leaving the control, or closing the view also cancels, including while a captured key is still held. While recording, this app temporarily releases its global shortcut so recording that same chord cannot hide the window, then restores it after the captured key is released or recording is cancelled. If another app takes the binding during recording, Settings reports that it could not be restored rather than claiming it is active; the menu bar remains usable. Recorded shortcuts are stored internally in Electron accelerator format, not display labels, and saved across restarts. A failed replacement keeps the previous working shortcut. If the saved shortcut is occupied on startup, Settings shows the problem; the menu bar still opens the remote.
+
+### Optional usage statistics and error reports
+
+Two independent Settings switches are **off by default**. Each requires saved consent and configured public build keys; unavailable reporting is shown honestly. Withdrawal aborts pending requests best-effort and drops unsent work. Delivered bytes cannot be recalled.
+Turning a switch off stops that stream immediately, even if saving preferences is delayed or fails. If the app reports that the change could not be saved, reporting stays off for this run but may remain enabled after restart; resolve the save error and switch it off successfully before relying on a persistent withdrawal. Enabling reporting requires a successful preference save.
+
+- **Usage → hosted Aptabase:** first consented activation, UTC-day activity and actual successful TV-family use, with app version, coarse OS, release channel and a memory-only session value rotated each UTC day/withdrawal/restart. No TV identity/IP/model, text, voice, credentials, raw paths, locale or exact OS version is included in the payload. The receiver still sees network metadata: Aptabase derives a daily identifier from IP/User-Agent, retains analytics for up to five years and cannot individually delete a person's data. Counts mean consenting delivered events, not people, installations or uninstalls. [Aptabase privacy policy](https://aptabase.com/legal/privacy).
+- **Errors → hosted Sentry:** bounded JavaScript categories/process labels, app version and canonical app-relative stack locations only. Arbitrary messages, local paths, TV data, logs/captures, audio, breadcrumbs, replay, tracing and native dumps are excluded. This deliberately sacrifices forensic detail. The Developer plan currently advertises a **30-day lookback**; that does not guarantee deletion of every copy/backup after 30 days. Operators must verify current project terms/retention/access/quotas. [Sentry data management](https://docs.sentry.io/platforms/javascript/guides/electron/data-management/).
+
+Both streams use bounded memory-only best-effort delivery, with no retries/disk backlog. Offline/send failures must not interrupt controls. Existing local diagnostics stay separate and are not uploaded. Dashboards exclude nonconsenting, offline and failed deliveries.
 
 ---
 

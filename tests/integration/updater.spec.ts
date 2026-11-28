@@ -249,7 +249,10 @@ test('UPDATE-SETTINGS-ROLLBACK-WITH-UPDATE: newer offer and backup remain indepe
     await h.page.getByRole('button', { name: 'Close update panel' }).click();
     await expect(h.page.getByRole('button', { name: 'Close update panel' })).toHaveCount(0);
     await h.page.getByRole('button', { name: 'Settings', exact: true }).click();
-    const update = h.page.getByRole('button', { name: 'Update', exact: true });
+    const update = h.page.getByRole('button', {
+      name: process.platform === 'darwin' ? 'Update' : 'Download update',
+      exact: true,
+    });
     const rollback = h.page.getByRole('button', { name: 'Rollback to v1.6.4', exact: true });
     await expect(update).toBeEnabled();
     await expect(rollback).toBeEnabled();
@@ -274,7 +277,12 @@ test('UPDATE-SETTINGS-ROLLBACK-WITH-UPDATE: newer offer and backup remain indepe
       name: 'Rollback to v1.6.4',
       exact: true,
     });
-    await expect(h.page.getByRole('button', { name: 'Update', exact: true })).toBeEnabled();
+    await expect(
+      h.page.getByRole('button', {
+        name: process.platform === 'darwin' ? 'Update' : 'Download update',
+        exact: true,
+      })
+    ).toBeEnabled();
     await expect(restoredRollback).toBeEnabled();
     await h.dialogs([0, 1]);
     await restoredRollback.click();

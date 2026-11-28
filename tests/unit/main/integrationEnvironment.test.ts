@@ -38,8 +38,6 @@ let config: {
   schemaVersion: 1;
   pairingPort: number;
   remotePort: number;
-  discoveryCommand: string;
-  discoveryStatePath: string;
   systemStatePath: string;
   dialogStatePath: string;
   updater?: {
@@ -56,14 +54,10 @@ beforeEach(() => {
   native.profile = '/ordinary-profile';
   vi.clearAllMocks();
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'gtv-integration-boundary-'));
-  const command = path.join(root, 'command');
-  fs.writeFileSync(command, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   config = {
     schemaVersion: 1,
     pairingPort: 18001,
     remotePort: 18002,
-    discoveryCommand: command,
-    discoveryStatePath: path.join(root, 'discovery.json'),
     systemStatePath: path.join(root, 'system.json'),
     dialogStatePath: path.join(root, 'dialogs.json'),
   };
@@ -421,10 +415,11 @@ describe('isolated integration OS boundaries', () => {
     fs.mkdirSync(path.join(bundle, 'Contents'), { recursive: true });
     const plistPath = path.join(bundle, 'Contents', 'Info.plist');
     fs.writeFileSync(plistPath, '<key>CFBundleShortVersionString</key><string>2.0.0</string>');
+    fs.writeFileSync(path.join(root, 'command'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     config.updater = {
       releaseApiUrl: 'http://127.0.0.1:18003/latest',
       installedBundlePath: bundle,
-      commandExecutable: config.discoveryCommand,
+      commandExecutable: path.join(root, 'command'),
       relaunchStatePath: path.join(root, 'relaunch.json'),
     };
     const environment = await loadFixture();

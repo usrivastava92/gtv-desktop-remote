@@ -1,7 +1,9 @@
-import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { createSocket } from 'node:dgram';
+import { isIPv4 } from 'node:net';
 
-import { parseDnsSdTxtLine } from '../../backend/discovery/dnsSdEncoding';
+import { Bonjour, type Browser, type Service } from 'bonjour-service';
+
 import type { DiscoveredDevice } from '../../shared/types';
 import { record } from '../capture';
 import { assertLoopbackHost, integrationEnvironment } from '../integrationEnvironment';
@@ -27,182 +29,127 @@ function buildDeviceFingerprint(name: string, model?: string): string | undefine
   return `${normalizedName}::${normalizedModel}`;
 }
 
-function runDnsSd(args: string[], timeoutMs: number): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(integrationEnvironment?.discoveryCommand ?? 'dns-sd', args, {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: integrationEnvironment
-        ? { ...process.env, GTV_DNS_SD_STATE: integrationEnvironment.discoveryStatePath }
-        : process.env,
+const serviceTypes = [
+  'androidtvremote2',
+  'googlecast',
+  'adb-tls-connect',
+  'adb-tls-pairing',
+] as const;
+
+/** One bounded IPv4 browse; stop every browser and socket on timeout, error, or cancellation. */
+async function collectServices(signal?: AbortSignal): Promise<ResolvedService[][]> {
+  if (signal?.aborted) return serviceTypes.map(() => []);
+  // Integration uses the same collector and DNS wire format, never production multicast.
+  const socket = integrationEnvironment ? createSocket('udp4') : undefined;
+  if (socket) {
+    await new Promise<void>((resolve, reject) => {
+      socket.once('error', reject);
+      socket.bind(0, '127.0.0.1', () => {
+        socket.removeListener('error', reject);
+        resolve();
+      });
     });
-
-    let stdout = '';
-    let stderr = '';
-    let settled = false;
-
-    const timer = setTimeout(() => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      child.kill('SIGTERM');
-      resolve(stdout);
-    }, timeoutMs);
-
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString();
-    });
-
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-
-    child.on('error', (error) => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      clearTimeout(timer);
-      reject(error);
-    });
-
-    child.on('close', (code) => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      clearTimeout(timer);
-
-      if (code === 0 || code === null) {
-        resolve(stdout);
-        return;
-      }
-
-      reject(new Error(stderr.trim() || `dns-sd exited with code ${String(code)}`));
-    });
+  }
+  let resolve!: (services: ResolvedService[][]) => void;
+  const promise = new Promise<ResolvedService[][]>((done) => {
+    resolve = done;
   });
-}
-
-async function browseServiceInstances(serviceType: string, timeoutMs = 2500): Promise<string[]> {
-  const output = await runDnsSd(['-B', serviceType, 'local.'], timeoutMs);
-  const lines = output.split(/\r?\n/);
-  const instances = new Set<string>();
-
-  for (const line of lines) {
-    if (!line.includes(' Add ') || !line.includes(serviceType)) {
-      continue;
-    }
-
-    const parts = line.trim().split(/\s{2,}/);
-    const instanceName = parts[parts.length - 1]?.trim();
-    if (instanceName && instanceName !== '...STARTING...') {
-      instances.add(instanceName);
-    }
-  }
-
-  return [...instances];
-}
-
-async function resolveService(
-  instanceName: string,
-  serviceType: string
-): Promise<ResolvedService | null> {
-  const output = await runDnsSd(['-L', instanceName, serviceType, 'local.'], 2000);
-  const lines = output.split(/\r?\n/);
-  let hostName: string | undefined;
-  let port: number | undefined;
-  let txt: Record<string, string> = {};
-
-  for (const line of lines) {
-    const endpointMatch = /can be reached at\s+(.+?):(\d+)/.exec(line);
-    if (endpointMatch) {
-      hostName = endpointMatch[1].trim();
-      port = Number(endpointMatch[2]);
-      continue;
-    }
-
-    if (line.includes('=')) {
-      txt = { ...txt, ...parseDnsSdTxtLine(line) };
-    }
-  }
-
-  if (!hostName) {
-    return null;
-  }
-
-  const host = await resolveHostToIp(hostName);
-  if (!host) {
-    return null;
-  }
-
-  return {
-    instanceName,
-    hostName,
-    host,
-    port,
-    txt,
+  const services: Map<string, ResolvedService>[] = [];
+  const browsers: Browser[] = [];
+  let bonjour: Bonjour | undefined;
+  let settled = false;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', finish);
+    for (const browser of browsers) browser.stop();
+    if (bonjour) bonjour.destroy();
+    else socket?.close();
+    resolve(services.map((entries) => [...entries.values()]));
   };
-}
-
-async function resolveHostToIp(hostName: string): Promise<string | undefined> {
-  const output = await runDnsSd(['-G', 'v4', hostName], 2000);
-  const lines = output.split(/\r?\n/);
-
-  for (const line of lines) {
-    const match = /\s((?:\d{1,3}\.){3}\d{1,3})\s+\d+\s*$/.exec(line);
-    if (match?.[1]) {
-      if (integrationEnvironment) assertLoopbackHost(match[1]);
-      return match[1];
-    }
+  const timer = setTimeout(finish, 3000);
+  signal?.addEventListener('abort', finish, { once: true });
+  if (signal?.aborted) {
+    finish();
+    return promise;
   }
-
-  return undefined;
+  try {
+    const options = integrationEnvironment
+      ? {
+          socket,
+          bind: false,
+          multicast: false,
+          ip: '127.0.0.1',
+          port: integrationEnvironment.nativeDiscovery?.mdnsPort,
+        }
+      : { disableIPv6: true };
+    if (integrationEnvironment && !integrationEnvironment.nativeDiscovery?.mdnsPort)
+      throw new Error('Missing isolated mDNS endpoint');
+    const collector = new Bonjour(options, finish);
+    bonjour = collector;
+    serviceTypes.forEach((type) => {
+      const entries = new Map<string, ResolvedService>();
+      services.push(entries);
+      const accept = (service: Service) => {
+        const host = service.addresses?.find(isIPv4);
+        if (!host) return;
+        if (integrationEnvironment) assertLoopbackHost(host);
+        const suffix = `._${type}._tcp.local`;
+        const fqdn = service.fqdn.replace(/\.$/, '');
+        // fqdn retains dots and literal punctuation in the instance label.
+        const instanceName = fqdn.toLowerCase().endsWith(suffix)
+          ? fqdn.slice(0, -suffix.length)
+          : service.name;
+        const txt: Record<string, string> = {};
+        const rawTxt: unknown = service.txt;
+        if (rawTxt && typeof rawTxt === 'object') {
+          for (const key of Object.keys(rawTxt)) {
+            const value: unknown = Reflect.get(rawTxt, key);
+            if (typeof value === 'string') txt[key] = value;
+            else if (Buffer.isBuffer(value)) txt[key] = value.toString('utf8');
+          }
+        }
+        entries.set(fqdn.toLowerCase(), {
+          instanceName,
+          host,
+          hostName: `${service.host.replace(/\.$/, '')}.`,
+          port: service.port,
+          txt,
+        });
+      };
+      const browser = collector.find({ type, protocol: 'tcp' }, accept);
+      browser.on('txt-update', accept);
+      browser.on('srv-update', accept);
+      browser.on('down', (service: Service) =>
+        entries.delete(service.fqdn.replace(/\.$/, '').toLowerCase())
+      );
+      browsers.push(browser);
+    });
+  } catch {
+    finish();
+  }
+  return promise;
 }
 
-export async function discoverGoogleTvDevices(): Promise<DiscoveredDevice[]> {
-  const [remoteInstances, castInstances, adbConnectInstances, adbPairInstances] = await Promise.all(
-    [
-      browseServiceInstances('_androidtvremote2._tcp', 3000).catch(() => []),
-      browseServiceInstances('_googlecast._tcp', 3000).catch(() => []),
-      browseServiceInstances('_adb-tls-connect._tcp', 3000).catch(() => []),
-      browseServiceInstances('_adb-tls-pairing._tcp', 3000).catch(() => []),
-    ]
-  );
-
-  const [remoteServices, castServices, adbConnectServices, adbPairServices] = await Promise.all([
-    Promise.all(
-      remoteInstances.map((instance) => resolveService(instance, '_androidtvremote2._tcp'))
-    ),
-    Promise.all(castInstances.map((instance) => resolveService(instance, '_googlecast._tcp'))),
-    Promise.all(
-      adbConnectInstances.map((instance) => resolveService(instance, '_adb-tls-connect._tcp'))
-    ),
-    Promise.all(
-      adbPairInstances.map((instance) => resolveService(instance, '_adb-tls-pairing._tcp'))
-    ),
-  ]);
-
+export async function discoverGoogleTvDevices(signal?: AbortSignal): Promise<DiscoveredDevice[]> {
+  const [remoteServices = [], castServices = [], adbConnectServices = [], adbPairServices = []] =
+    await collectServices(signal);
   const remoteByHost = new Map<string, ResolvedService>();
   const connectByHost = new Map<string, ResolvedService>();
   const pairingByHost = new Map<string, ResolvedService>();
-
   for (const service of remoteServices) {
-    if (service?.host) {
-      remoteByHost.set(service.host, service);
-    }
+    if (service.host) remoteByHost.set(service.host, service);
   }
 
   for (const service of adbConnectServices) {
-    if (service?.host) {
+    if (service.host) {
       connectByHost.set(service.host, service);
     }
   }
 
   for (const service of adbPairServices) {
-    if (service?.host) {
+    if (service.host) {
       pairingByHost.set(service.host, service);
     }
   }
@@ -210,7 +157,7 @@ export async function discoverGoogleTvDevices(): Promise<DiscoveredDevice[]> {
   const devices = new Map<string, DiscoveredDevice>();
 
   for (const service of remoteServices) {
-    if (!service?.host) {
+    if (!service.host) {
       continue;
     }
 
@@ -229,7 +176,7 @@ export async function discoverGoogleTvDevices(): Promise<DiscoveredDevice[]> {
   }
 
   for (const service of castServices) {
-    if (!service?.host) {
+    if (!service.host) {
       continue;
     }
 

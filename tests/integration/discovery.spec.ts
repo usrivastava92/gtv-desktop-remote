@@ -1,7 +1,10 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
 import { test, expect } from './app-harness';
 
 for (const service of ['_androidtvremote2._tcp', '_googlecast._tcp', 'adb'] as const) {
-  test(`DISCOVERY-${service}: production native parser handles service, duplicates and punctuation`, async ({
+  test(`DISCOVERY-${service}: production portable collector handles services, duplicates and punctuation`, async ({
     harness: h,
   }) => {
     const name = 'Synthetic: TV "Living Room" \\ café 世界';
@@ -68,7 +71,14 @@ test('DISCOVERY-IDENTITY-MIGRATION: stable MAC preserves saved id and actual cre
   const saved = await h.pair();
   const certificate = await h.certificate();
   await h.api('disconnect');
-  await h.tv.migrateHost('127.0.0.2');
+
+  const devicesPath = path.join(h.profile, 'devices.json');
+  const deviceStore = JSON.parse(await readFile(devicesPath, 'utf8'));
+  const savedDevice = deviceStore.devices.find((device: { id: string }) => device.id === saved.id);
+  expect(savedDevice).toBeDefined();
+  savedDevice.host = '127.0.0.2';
+  await writeFile(devicesPath, JSON.stringify(deviceStore));
+
   await h.tv.setDiscovery([
     {
       name: 'Renamed TV',
@@ -77,24 +87,13 @@ test('DISCOVERY-IDENTITY-MIGRATION: stable MAC preserves saved id and actual cre
       txt: { bt: '02:00:00:00:00:01', md: 'Synthetic Model' },
     },
   ]);
+  await h.restart();
   await h.api('scanDevices');
   const migrated = (await h.api('bootstrap')).devices;
   expect(migrated).toHaveLength(1);
   expect(migrated[0].id).toBe(saved.id);
-  expect(migrated[0].host).toBe('127.0.0.2');
+  expect(migrated[0].host).toBe('127.0.0.1');
   expect(await h.certificate()).toBe(certificate);
-  expect((await h.api('connect', saved.id)).status).toBe('connected');
-  await h.api('disconnect');
-  await h.tv.migrateHost('127.0.0.1');
-  await h.tv.setDiscovery([
-    {
-      name: 'Synthetic TV',
-      host: h.tv.host,
-      port: h.tv.remotePort,
-      txt: { bt: '02:00:00:00:00:01' },
-    },
-  ]);
-  await h.api('scanDevices');
   expect((await h.api('connect', saved.id)).status).toBe('connected');
   expect(h.tv.snapshot().pairedClients).toBe(1);
 });

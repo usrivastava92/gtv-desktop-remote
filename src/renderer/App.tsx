@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { downsampleTo8kMono, toBase64 } from '../shared/audio';
+import { isMacDesktop, microphonePermissionHelp } from '../shared/desktopPolicy';
 import type {
   BootstrapState,
   DeviceCapabilities,
@@ -778,7 +779,7 @@ function App() {
           (micError.name === 'NotAllowedError' || micError.name === 'PermissionDeniedError');
         throw new Error(
           isPermissionDenied
-            ? 'Microphone access denied. Enable it in System Settings → Privacy & Security → Microphone.'
+            ? microphonePermissionHelp(navigator.platform)
             : `Microphone unavailable: ${(micError as Error).message}`,
           { cause: micError }
         );
@@ -1466,7 +1467,8 @@ function App() {
                 </>
               ) : (
                 <>
-                  Update {updaterStatus.currentVersion} → {updaterStatus.latestVersion}
+                  {isMacDesktop(navigator.platform) ? 'Update' : 'Download update'}{' '}
+                  {updaterStatus.currentVersion} → {updaterStatus.latestVersion}
                 </>
               )}
             </button>
@@ -1487,6 +1489,12 @@ function App() {
       return (
         <section className="ui-settings-update-available">
           <p className="ui-settings-copy">{updaterStatus.latestVersion} available</p>
+          {!isMacDesktop(navigator.platform) ? (
+            <p className="ui-settings-copy">
+              Download the installer and quit the app before installing. Devices and preferences are
+              retained; automatic installation and rollback are unavailable.
+            </p>
+          ) : null}
           <button
             className="ui-settings-button"
             disabled={bridgeDisabled || updaterStatus.inProgress}
@@ -1494,7 +1502,11 @@ function App() {
               void handleInstallUpdate();
             }}
           >
-            {updaterStatus.inProgress ? 'Updating…' : 'Update'}
+            {updaterStatus.inProgress
+              ? 'Updating…'
+              : isMacDesktop(navigator.platform)
+                ? 'Update'
+                : 'Download update'}
           </button>
           {updaterStatus.inProgress ? (
             <div className="mt-2 w-full">

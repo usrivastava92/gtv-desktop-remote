@@ -4,7 +4,7 @@ import { applyUpdaterEvent, createInitialUpdaterStatus } from '../updaterStatus'
 
 /**
  * lock down the exact UX strings that the renderer displays. The first
- * migrated call site (`checkForMacUpdate` → `dispatchUpdaterEvent({ type: 'check-started' })`)
+ * platform update checks dispatch `dispatchUpdaterEvent({ type: 'check-started' })` and
  * MUST emit the same `message` field the previous inline
  * `setUpdaterStatus({ message: 'Checking for updates...' })` did, or users
  * will see the message flicker on every update check.

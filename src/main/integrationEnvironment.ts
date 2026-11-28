@@ -14,8 +14,6 @@ export interface IntegrationConfig {
   schemaVersion: 1;
   pairingPort: number;
   remotePort: number;
-  discoveryCommand: string;
-  discoveryStatePath: string;
   /** Discovery scope only; connection/pairing providers remain registered. */
   discoveryPlatforms?: string[];
   /** Real DNS/SSDP wire endpoints, always bound to IPv4 loopback. */
@@ -109,8 +107,6 @@ export function validateIntegrationConfig(value: unknown, root: string): Integra
     'schemaVersion',
     'pairingPort',
     'remotePort',
-    'discoveryCommand',
-    'discoveryStatePath',
     'systemStatePath',
     'discoveryPlatforms',
     'nativeDiscovery',
@@ -119,14 +115,7 @@ export function validateIntegrationConfig(value: unknown, root: string): Integra
   ];
   if (Object.keys(config).some((key) => !allowed.includes(key)) || config.schemaVersion !== 1)
     throw new Error('Invalid integration schema');
-  const {
-    pairingPort,
-    remotePort,
-    discoveryCommand,
-    discoveryStatePath,
-    systemStatePath,
-    dialogStatePath,
-  } = config;
+  const { pairingPort, remotePort, systemStatePath, dialogStatePath } = config;
   if (typeof pairingPort !== 'number' || typeof remotePort !== 'number')
     throw new Error('Invalid integration port');
   for (const port of [pairingPort, remotePort]) {
@@ -158,15 +147,9 @@ export function validateIntegrationConfig(value: unknown, root: string): Integra
       ssdpPort: endpoints.ssdpPort as number,
     };
   }
-  executable(discoveryCommand);
-  if (
-    typeof discoveryStatePath !== 'string' ||
-    typeof systemStatePath !== 'string' ||
-    typeof dialogStatePath !== 'string'
-  )
+  if (typeof systemStatePath !== 'string' || typeof dialogStatePath !== 'string')
     throw new Error('Missing integration state path');
-  for (const statePath of [discoveryStatePath, systemStatePath, dialogStatePath])
-    contained(root, statePath);
+  for (const statePath of [systemStatePath, dialogStatePath]) contained(root, statePath);
   let updater: IntegrationConfig['updater'];
   if (config.updater !== undefined) {
     if (!config.updater || typeof config.updater !== 'object' || Array.isArray(config.updater))
@@ -203,8 +186,6 @@ export function validateIntegrationConfig(value: unknown, root: string): Integra
     schemaVersion: 1,
     pairingPort,
     remotePort,
-    discoveryCommand,
-    discoveryStatePath,
     systemStatePath,
     dialogStatePath,
     ...(discoveryPlatforms !== undefined
