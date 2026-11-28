@@ -195,7 +195,8 @@ async function createWindow(): Promise<BrowserWindow> {
 
   window.on('blur', () => {
     void preferences.setShortcutCapture(false);
-    if (!window.webContents.isDevToolsOpened()) {
+    // An explicit hide also emits blur; do not enqueue another native hide before a later show.
+    if (window.isVisible() && !window.webContents.isDevToolsOpened()) {
       window.hide();
     }
   });
