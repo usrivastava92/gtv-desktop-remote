@@ -148,7 +148,9 @@ describe('accessible shortcut recording', () => {
       act(() => {
         recorder.focus();
       });
-      await waitFor(() => expect(recorder).toHaveAttribute('aria-pressed', 'true'));
+      await waitFor(() => {
+        expect(recorder).toHaveAttribute('aria-pressed', 'true');
+      });
       const target = screen.getByRole('button', { name: destination });
       expect(target).toBeDisabled();
       const tab = new KeyboardEvent('keydown', {
@@ -176,10 +178,14 @@ describe('accessible shortcut recording', () => {
       act(() => {
         recorder.focus();
       });
-      await waitFor(() => expect(recorder).toHaveAttribute('aria-pressed', 'true'));
+      await waitFor(() => {
+        expect(recorder).toHaveAttribute('aria-pressed', 'true');
+      });
       expect(capture.mock.calls.map(([value]) => value)).toEqual([true, false, true]);
       fireEvent.keyDown(recorder, { key: 'Escape' });
-      await waitFor(() => expect(recorder).toHaveAttribute('aria-pressed', 'false'));
+      await waitFor(() => {
+        expect(recorder).toHaveAttribute('aria-pressed', 'false');
+      });
       expect(capture.mock.calls.map(([value]) => value)).toEqual([true, false, true, false]);
       expect(onChange).not.toHaveBeenCalled();
     }
