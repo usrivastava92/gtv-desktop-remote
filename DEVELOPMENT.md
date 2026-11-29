@@ -47,8 +47,8 @@ rather than `ReturnType<typeof vi.fn>` so callable signatures remain precise acr
 Vitest versions.
 
 Dependency updates retain Node 24 and Yarn's minimum package-age gate. Exact owned
-releases preapproved in `.yarnrc.yml` are Google TV 1.0.2, Apple TV 1.0.0 and Fire TV
-1.1.0. Newly published third-party versions must age normally, without exemptions.
+releases preapproved in `.yarnrc.yml` are Google TV 1.0.2, Apple TV 1.0.1 and Fire TV
+1.1.1. Newly published third-party versions must age normally, without exemptions.
 Keep TypeScript within the supported range of `typescript-eslint` (currently
 `>=4.8.4 <6.1.0`); a published compiler major alone does not establish lint-toolchain
 compatibility. Concurrently 10's CLI requires Node 22 or later and remains compatible
@@ -338,13 +338,14 @@ encrypted persistence; macOS may ask permission to use Keychain at that point.
 That OS authorization is not an Apple TV account password. Failure to save remains
 an explicit error; credentials are never silently stored in plaintext.
 
-The multi-TV implementation uses `@librecontrol/apple-tv@1.0.0` and
-`@librecontrol/fire-tv@1.1.0` through native dynamic ESM imports from the CommonJS
-Electron main process. Apple requires a local Yarn patch plus pinned
-`@noble/ciphers` for portable ChaCha20-Poly1305: Electron's crypto backend does not
-expose that cipher through Node `createCipheriv`. The patch covers pairing AEAD
-and Companion frame encryption/decryption without changing the cipher, AAD,
-nonce counters or authentication-tag requirements. Fire adds no runtime transitive
+The multi-TV implementation pins the published npm releases
+`@librecontrol/apple-tv@1.0.1` and `@librecontrol/fire-tv@1.1.1` through native
+dynamic ESM imports from the CommonJS Electron main process, without local Yarn
+patches or package extensions. Apple declares its own `@noble/ciphers` dependency
+for portable ChaCha20-Poly1305: Electron's crypto backend does not expose that
+cipher through Node `createCipheriv`. The upstream implementation covers pairing
+AEAD and Companion frame encryption/decryption while preserving the cipher, AAD,
+nonce counters and authentication-tag requirements. Fire adds no runtime transitive
 dependencies. Apple requires two successive four-digit decimal PINs, AirPlay then
 Companion; Fire requires one four-digit decimal PIN. Google retains one
 six-character hexadecimal code (`0–9`, `A–F`). Google microphone behavior is
@@ -357,8 +358,8 @@ setting is unencrypted and is used by the loopback protocol fixture.
 
 DIAL-discovered Fire devices call the library's `launchRemote()` once before each
 explicit Pair or Connect intent; discovery and direct/mDNS records never activate
-the service. A pinned local Fire library patch waits for native TCP acceptance
-after DIAL HTTP 201, using the remaining configured timeout (default 5 seconds).
+the service. The published Fire library waits for native TCP acceptance after
+DIAL HTTP 201, using the remaining configured timeout (default 5 seconds).
 Only refused TCP connections are probed again; timers, sockets and abort listeners
 are cleaned up on completion, timeout or cancellation. PIN and control requests
 are never retried. TCP acceptance is not API authentication or TLS verification;
@@ -373,19 +374,23 @@ ownership over transparent handover. Apple re-resolves its advertised service
 through the library when pairing/connecting; multicast restrictions can therefore
 affect connection even after an earlier scan.
 
-### Pinned patch maintenance
+### Pinned protocol dependency maintenance
 
-The exact protocol versions, Yarn patch locators, patch files in `.yarn/patches`,
-`@noble/ciphers` version and `yarn.lock` are one reviewed dependency change.
-Do not drop a patch merely because upstream publishes a newer version. Compare
-upstream behavior and rebase or remove each patch only after equivalent regressions
-pass with the proposed dependency under Electron, not just stock Node.
+The exact published protocol versions, owned-release preapprovals and `yarn.lock`
+are one reviewed dependency change. Apple owns its transitive cipher dependency;
+do not reintroduce desktop dependency injection or local protocol patches.
+Compare upstream behavior and retain equivalent regressions with each proposed
+dependency under Electron, not just stock Node.
 
 - Apple: retain authenticated ChaCha20-Poly1305 pairing and Companion framing,
   including AAD, nonce progression, tag rejection and native ESM loading.
+- Apple discovery: retain strict exact-identifier/address target resolution,
+  ambiguity/missing-target rejection and the native loopback transport API.
 - Fire: retain DIAL-only explicit-intent activation, the remaining-timeout TCP
   readiness wait, ECONNREFUSED-only probing, and timeout/cancel resource cleanup.
   Never retry PIN or control requests.
+- Fire discovery: retain co-observed mDNS/SSDP aliases without weakening same-host
+  identity matching or activating services during discovery.
 - Run immutable dependency installation, typecheck, lint, unit tests, build and
   the complete Electron guardrail; separately repeat physical pairing/reconnect
   checks for both providers. A local receiver is not a substitute for hardware.

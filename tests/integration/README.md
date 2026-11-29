@@ -117,7 +117,7 @@ The adopted [LibreControl 1.0.2](https://github.com/LibreControl/google-tv/relea
 
 ## Multi-TV providers
 
-`multi-tv.spec.ts` runs the real Fire TV provider and locally patched library
+`multi-tv.spec.ts` runs the real Fire TV provider and published upstream library
 through Electron IPC against an independent loopback HTTP/HTTPS receiver and
 separate HTTP DIAL endpoint. It models PIN display/verification, authentication
 tokens, status, keyboard state, key events and text. The DIAL case accepts launch

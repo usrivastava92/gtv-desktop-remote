@@ -24,7 +24,7 @@ vi.mock('@librecontrol/fire-tv', async (importOriginal) => {
   return {
     ...library,
     // Only redirect network discovery to local responders; keep native parsing,
-    // endpoint co-observation and the installed dependency patch in the path.
+    // endpoint co-observation and the published upstream library in the path.
     discoverFireTv: () => library.discoverFireTv(discovery.options),
   };
 });

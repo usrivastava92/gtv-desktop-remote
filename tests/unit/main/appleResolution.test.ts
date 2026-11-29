@@ -87,7 +87,7 @@ vi.mock('@librecontrol/apple-tv', async (importOriginal) => {
 });
 
 beforeAll(async () => {
-  // Exercise the pinned Yarn patch's actual selection implementation, not a
+  // Exercise the published library's actual selection implementation, not a
   // duplicate test resolver. A static package import cannot access this internal
   // module because the package exports only its public adapter entry point.
   const nativeUrl = pathToFileURL(

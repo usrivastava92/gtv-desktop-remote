@@ -9,7 +9,7 @@ import path from 'node:path';
 const repository = path.resolve(__dirname, '../../..');
 
 /**
- * Independent receiver model for @librecontrol/fire-tv 1.1.0's published native
+ * Independent receiver model for @librecontrol/fire-tv 1.1.1's published native
  * HTTP protocol (dist/FireTvDevice.js and dist/transport/http.js). No app or
  * library methods are replaced. This is not a claim of physical Fire OS parity:
  * Native discovery uses independently encoded loopback DNS replies. TLS trust

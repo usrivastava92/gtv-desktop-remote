@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 // The package exports only its adapter. Load the installed, pinned protocol
-// implementation so the independent vectors exercise the durable Yarn patch.
+// implementation so the independent vectors exercise the published upstream library.
 const cryptoUrl = pathToFileURL(
   resolve(__dirname, '../../../node_modules/@librecontrol/apple-tv/dist/protocol/crypto.js')
 ).href;
