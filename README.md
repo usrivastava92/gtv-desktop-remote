@@ -152,11 +152,64 @@ brew install --cask usrivastava92/tap/gtv-desktop-remote
 
 The Homebrew cask removes the quarantine flag automatically during install and prints fallback steps if macOS still blocks launch.
 
-When Windows/Linux beta installers are supplied on the release page:
+### Windows and Ubuntu channels (not live yet)
 
-- **Windows 11 x64:** run the `.exe` NSIS installer as an ordinary user. It creates Start Menu/Desktop shortcuts. Upgrades preserve devices/preferences; uninstall retains app data. Publisher signing setup and native acceptance remain outstanding for this work. Build-only CI artifacts are unsigned, not supported releases. Do not disable SmartScreen or Defender.
-- **Ubuntu 24.04 amd64 GNOME:** install the downloaded DEB with `sudo apt install ./<downloaded-filename>.deb` so apt resolves dependencies, then open GTV Remote from the application launcher. An unlocked GNOME Keyring/session D-Bus is required for Apple/Fire credentials. No tray extension or sandbox-disabling flag is required by the app.
-- **Updates:** Settings and the application menu offer browser downloads. Quit the app, then reinstall the Windows installer or upgrade the DEB with apt. Non-Mac automatic installation/rollback is unavailable; normal upgrades retain data.
+The current public v2.2.0 release has only Mac assets. The commands below become
+usable only after an authorized release publishes native installers, the WinGet
+community accepts the package, and the signed APT site is deployed. These free
+channels need no paid certificate, Apple Developer membership, domain or hosting.
+Catalog acceptance is not OS code signing: the Windows installer is unsigned and
+may trigger SmartScreen. Do not disable SmartScreen, Defender or other OS security.
+
+**Windows 11 x64**, after catalog acceptance:
+
+```powershell
+winget install --id usrivastava92.GTVRemote --exact --source winget
+winget upgrade --id usrivastava92.GTVRemote --exact --source winget
+```
+
+Before acceptance, download the published `-win-x64.exe` from Releases and run the
+NSIS installer as an ordinary user. It creates Start Menu/Desktop shortcuts.
+Normal upgrades preserve preferences/devices; uninstall retains app data.
+
+**Ubuntu 24.04 amd64 GNOME**, after repository deployment: install `curl` and `gnupg`
+if absent, download the dedicated repository key, and check its full fingerprint:
+**`2944B9BF24DCE605EF4DAC330A2C77A4D302A240`** (dedicated Ed25519 signing key,
+expires **2031-11-27**). Pages/CI signing configuration is provisioned, but no
+native release or repository deployment has happened. A fingerprint obtained only
+from the same key download is not independent verification.
+
+```bash
+curl --fail --show-error --location \
+  https://usrivastava92.github.io/gtv-desktop-remote/apt-repo.asc \
+  --output /tmp/gtv-apt-repo.asc
+gpg --show-keys --with-fingerprint /tmp/gtv-apt-repo.asc
+# Stop unless the full fingerprint is 2944B9BF24DCE605EF4DAC330A2C77A4D302A240.
+sudo install -d -m 755 /etc/apt/keyrings
+sudo install -m 644 /tmp/gtv-apt-repo.asc /etc/apt/keyrings/gtv-remote.asc
+sudo tee /etc/apt/sources.list.d/gtv-remote.sources >/dev/null <<'EOF'
+Types: deb
+URIs: https://usrivastava92.github.io/gtv-desktop-remote/
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/gtv-remote.asc 2944B9BF24DCE605EF4DAC330A2C77A4D302A240
+EOF
+sudo apt update
+sudo apt install gtv-desktop-remote
+```
+
+For subsequent upgrades, run `sudo apt update` **before**
+`sudo apt install --only-upgrade gtv-desktop-remote`. The repository contains only
+the current release, not an archive; refresh stale indexes before installation.
+Never use `trusted=yes` or disable APT signature verification. Before the site is
+live, install a published DEB with `sudo apt install ./<downloaded-filename>.deb`.
+An unlocked GNOME Keyring/session D-Bus is required for Apple/Fire credentials.
+No tray extension or sandbox-disabling flag is required.
+
+Settings/application-menu update actions open browser downloads; non-Mac automatic
+installation/rollback is unavailable. Quit before upgrading. Native installer,
+microphone and real-TV acceptance remain separate from channel publication.
 
 > **Requirement:** a compatible TV on the same trusted local IPv4 network. Google TV/Android TV requires Android TV Remote Service; Apple TV/Fire TV require their local-network services. Guest isolation, multicast restrictions and OS firewall permissions can prevent discovery/connection. Shipped control/discovery paths do not use external Node, Python, ADB, ffmpeg or Bonjour executables.
 

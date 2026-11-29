@@ -17,6 +17,7 @@ export default tseslint.config(
       'dist/**',
       'dist-electron/**',
       'release/**',
+      'coverage-main/**',
       'test-results/**',
       'playwright-report/**',
       'node_modules/**',
@@ -114,7 +115,12 @@ export default tseslint.config(
 
   // -- Scripts (plain JS/MJS - Node globals, no type-checking) --------------
   {
-    files: ['scripts/**/*.{mjs,js,cjs}', 'tests/integration/**/*.cjs', 'tests/release/**/*.mjs'],
+    files: [
+      'scripts/**/*.{mjs,js,cjs}',
+      'tests/integration/**/*.cjs',
+      'tests/release/**/*.mjs',
+      'tests/distribution/**/*.mjs',
+    ],
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: {
       globals: {
@@ -124,6 +130,10 @@ export default tseslint.config(
         __filename: 'readonly',
         require: 'readonly',
         URL: 'readonly',
+        fetch: 'readonly',
+        Response: 'readonly',
+        Buffer: 'readonly',
+        setTimeout: 'readonly',
       },
     },
   },

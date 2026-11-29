@@ -1885,7 +1885,7 @@ function App() {
                   <div className="ui-help">
                     <button
                       className="ui-help-chip"
-                      disabled={bridgeDisabled}
+                      disabled={bridgeDisabled || scanning}
                       onClick={() => {
                         void appHandleScanDevices(false);
                       }}

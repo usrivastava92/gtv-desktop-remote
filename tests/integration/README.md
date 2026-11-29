@@ -18,7 +18,7 @@ Playwright 1.64's Electron loader forcibly appends `password-store=basic` after 
 
 After upgrading Playwright, rerun `yarn playwright install ffmpeg`: the runner selects its own encoder revision (1013 in 1.64.0), independently of the repository's Electron version. Electron video capture still uses the real application window and the encoder selected by Playwright; no bundled Playwright browser replaces Electron.
 
-**Full-suite platform prerequisite:** mandatory Linux CI runs every scenario, including real migration between `127.0.0.1` and `127.0.0.2`. A local macOS run needs the second IPv4 loopback alias assigned by the operator beforehand; otherwise the OS rejects binding `127.0.0.2` (`EADDRNOTAVAIL`) and that scenario fails rather than skipping or faking migration. The runner never changes user network configuration. No IPv6 discovery support is implied.
+**Migration fixture boundary:** `DISCOVERY-IDENTITY-MIGRATION` pairs with the actual peer at `127.0.0.1`, stops the app, and edits only the isolated `devices.json` envelope's `.devices` entry to a stale `127.0.0.2` host. After restart, real loopback mDNS advertises the peer at `127.0.0.1`; reconnect must preserve the saved identity and public certificate. No listener binds to `127.0.0.2`, no loopback alias or OS network change is required, and no IPv6 discovery support is implied.
 
 ## Boundary and cleanup contract
 
@@ -30,6 +30,8 @@ Integration configuration optionally accepts `discoveryPlatforms: string[]`. Ent
 
 Google, Apple and Fire wire fixtures supply `nativeDiscovery: {mdnsPort, ssdpPort}`. Only integer ports in `1–65535` are accepted; destinations/interfaces cannot be configured. All collectors query/bind `127.0.0.1`; missing endpoints fail closed instead of selecting production multicast. Independent UDP responders advertise actual DNS records, exact identifiers, raw TXT values and service ports; neither resolver nor discovery is stubbed. Google uses the production portable Bonjour collector. Fire UI explicitly selects `['fire-tv']`; production retains native Apple/Fire discovery and Apple's exact-identifier ambiguity checks.
 
+Discovery scan ownership also has a renderer race guard: the help chip is disabled during scanning, and `useDeviceScanner` synchronously owns and coalesces one in-flight Promise across same-turn calls and rerenders. Rejected scans and synchronous bridge throws release that ownership for a subsequent scan. The focused renderer and crypto unit run passed 15 tests, including `src/renderer/__tests__/useDeviceScanner.test.tsx`.
+
 `STARTUP-SINGLETON` launches a real second Electron child with the first main process's application arguments, working directory, isolated profile and integration environment. Playwright strips inherited `NODE_OPTIONS` from its first launch, so the raw child must strip it too; Playwright's debugger/loader arguments are not application arguments and are not replayed. Success requires the original window to be currently visible **and focused**, with exactly one window, plus a normal child exit code of zero. Startup focus/show observations cannot satisfy this assertion after the explicit hide. A `singleton-launch-diagnostics` attachment records allowlisted launch arguments, first-process lock ownership, singleton symlink paths/targets, child exit/signal/error and bounded sanitized stdout/stderr; it never reads credential files or dumps the environment. Environment parity is a driver invariant, not proof of the cause of a native singleton failure.
 
 Pairing first attempts a refused real loopback port. Production generates its own certificate in `<profile>/androidtvremote/<safeKey>.cert.pem` and private key beside it. The harness reads only the public certificate, explicitly trusts it in the emulator, starts TLS listeners and retries. The emulator requires and verifies the app's client certificate; the actual application retains its production `rejectUnauthorized: false` behavior and does not verify the server certificate's trust chain. The real pairing exchange independently binds both certificates' RSA public keys to the six-hex pairing code, and remote access additionally requires successful pairing. Separate independent raw TLS-client tests verify certificates in both directions. No private key, certificate dump or profile dump is attached to results.
@@ -38,7 +40,7 @@ The emulator allocates adjacent endpoint pairs in `16000–23999`, below the def
 
 `refuse` destroys established and pre-handshake TCP/TLS sockets, closes both listeners and awaits their close events before returning. Restoring the TV binds the same leased endpoints without retries or suppression of bind failures. A closed `listen(0)` endpoint could become a reconnecting loopback client's source port (or its `TIME_WAIT` endpoint), making the listener's restoration fail with `EADDRINUSE`; the low pool prevents that automatic client-port ownership transition. Refusal still comes from the real OS socket boundary, produces terminal production connect-failure metrics, and recovery must deliver a real key command to the same TV. The existing transport-fault scenario also allocates a second emulator during the refused interval to exercise fixture isolation.
 
-The native discovery process uses `GTV_DNS_SD_STATE`; the production DNS-SD parser receives synthetic Remote/Cast/ADB browse, resolve and address output. Native system JSON is `{loginSupported:boolean,login:boolean|null,loginGetError?:string,loginSetError?:string,microphone:'granted'|'denied'}`. Native dialog JSON is `{responses:number[],requests:MessageBoxOptions[]}`; queued numbers choose buttons, missing responses fail explicitly and requests are recorded. Native preference precedence and all application decisions run normally; shortcut ownership is real Electron registration.
+Discovery uses independent loopback UDP DNS responders through the production collectors, not a `dns-sd` subprocess or `GTV_DNS_SD_STATE`. Native system JSON is `{loginSupported:boolean,login:boolean|null,loginGetError?:string,loginSetError?:string,microphone:'granted'|'denied'}`. Native dialog JSON is `{responses:number[],requests:MessageBoxOptions[]}`; queued numbers choose buttons, missing responses fail explicitly and requests are recorded. Native preference precedence and all application decisions run normally; shortcut ownership is real Electron registration.
 
 RESET fixtures the renderer's `window.confirm` OS decision with explicit cancel/confirm responses. Both reset-button clicks, the production handler/preload/IPC, store mutation and credential deletion remain real. CDP-dismissed physical Electron dialogs did not reliably restore native focus, so this case does not claim physical dialog/focus recovery. Cancellation preserves complete device records and the certificate; deletion requires actual absence (`ENOENT`), not an arbitrary filesystem error.
 
@@ -77,7 +79,7 @@ Scenario IDs below are test title prefixes, not source-wording or screenshot-geo
 | Singleton, native show/minimize/hide, close/reopen, tray quit and window lifecycle                             | startup.spec.ts: STARTUP-SINGLETON, TRAY-SHOW-HIDE, TRAY-QUIT; preferences.spec.ts: WINDOW-LIFECYCLE                                                                                          | Actual native callbacks/windows; macOS recreates within its process, Windows/Linux quit on last close and retain saved state across fresh launch                        |
 | Remote/Cast/ADB discovery, refresh, punctuation/literal values, duplicates                                     | discovery.spec.ts: DISCOVERY-_androidtvremote2._tcp, DISCOVERY-_googlecast._tcp, DISCOVERY-adb                                                                                                | Real loopback DNS responses through production Bonjour collector and rendered labels; Cast plus ADB ports merge                                                         |
 | Empty/malformed/error discovery and refresh recovery                                                           | discovery.spec.ts: DISCOVERY-empty, DISCOVERY-malformed, DISCOVERY-error                                                                                                                      | UI emptiness, subsequent real scan                                                                                                                                      |
-| Stable MAC, address migration, credential reuse                                                                | discovery.spec.ts: DISCOVERY-IDENTITY-MIGRATION                                                                                                                                               | Actual listener rebind, saved id/host and public certificate equality                                                                                                   |
+| Stable MAC, stale saved address migration, credential reuse                                                    | discovery.spec.ts: DISCOVERY-IDENTITY-MIGRATION                                                                                                                                               | Real mDNS/TLS reconnect from isolated stale-host state; saved identity and public certificate preserved; no listener rebind or network alias                            |
 | Body/plus pairing, initial refusal, explicit trust, valid certificate-bound six-hex exchange                   | remote.spec.ts: PAIR-body, PAIR-plus                                                                                                                                                          | TLS/model paired authorization and public connected state                                                                                                               |
 | Nonhex/invalid/no-session, bad checksum/certificate, rejected secret, missing response, retry/busy recovery    | failures.spec.ts: PAIR-INVALID, PAIR-FAILURE-pairing-reject, PAIR-FAILURE-pairing-silence; security.spec.ts: PAIR-CHECKSUM, PAIR-CERTIFICATE-REJECTION, PAIR-UI-NONHEX                        | Real production rejection and TLS/model authorization                                                                                                                   |
 | Save/select/paired reconnect, persistence restart, remove and credential cleanup                               | remote.spec.ts: DEVICE-PERSISTENCE, REMOTE-RECOVERY; failures.spec.ts: RESET                                                                                                                  | Actual process restart, store, cert files and native renderer confirmation                                                                                              |
@@ -129,14 +131,34 @@ identities and switching away from an active Fire session.
 The receiver is not Fire OS. The rendered Fire case exercises the real native
 mDNS parser over loopback UDP, but not physical multicast/SSDP discovery,
 DIAL interoperability, certificate trust provisioning, voice or hardware coverage.
-An independent Apple AirPlay receiver advertises its exact target identity and
-ports over loopback DNS, then exercises `/pair-pin-start` and pair-setup M1/M2
-through the real resolver/provider/library. An existing corrupt encrypted
-credential must not block this fresh PIN request. Cancellation closes the stage
-and rejects a late submission without another wire request. A subsequent M3 is
-explicitly rejected with an independently encoded M4 authentication error.
-This does not verify SRP proof, encrypted AirPlay/Companion authentication or
-completed pairing; unit tests separately cover two-step pairing presentation.
+The existing `MULTI-TV-APPLE-PIN` negative receiver still covers exact DNS
+identity/ports, fresh `/pair-pin-start` despite corrupt saved credentials,
+M1/M2, cancellation and explicit M4 rejection of M3. It is not the positive
+pairing oracle.
+
+New `apple-tv.spec.ts` acceptance and `emulator/apple-tv-receiver.ts` add an
+independent loopback AirPlay HTTP and Companion TCP peer with distinct advertised
+ports. `APPLE-SUCCESS` exercises both PINs through the actual Electron UI and
+real provider/library: SRP server/client proofs, authenticated encrypted pairing
+identities, OS-encrypted credentials, restart and authenticated Companion
+reconnect without another PIN, encrypted HID commands, RTI Unicode text/replacement,
+and forget/session cleanup. The peer uses Node crypto and its own TLV8, OPACK and
+binary-plist codecs, not production encoders or successful provider stubs.
+`APPLE-RETRY` asserts wrong-PIN rejection in both stages, second-stage
+cancellation, clean retry and separate saved-device credential ownership.
+`APPLE-AUTH-tamper`, `APPLE-AUTH-replay` and `APPLE-AUTH-counter` require rejected
+encrypted replies to close the session before a key release can complete, then
+authenticate a fresh session using the saved credentials.
+`tests/unit/main/apple-crypto-vectors.test.ts` pins receiver/library AEAD to
+RFC 8439, library Ed25519 to RFC 8032, and checks independently computed SRP
+proofs, altered-proof rejection and wrong-PIN rejection.
+The SRP checks use an independently implemented peer, not a published HAP SRP
+known-answer vector; the published vectors cover AEAD and Ed25519 only.
+
+All five Apple acceptance tests passed in real Electron against the independent
+loopback receiver. Synthetic loopback pairing
+does not certify physical Apple PIN display, firmware interoperability,
+multicast behavior or hardware screen effects.
 Production packaged-app discovery was separately observed against
 physical Apple TV and Fire TV devices. These fixtures do not perform physical
 PIN pairing. Separately, physical Apple pairing and authenticated reconnect were
@@ -158,7 +180,9 @@ Keep its hardware, installed-package upgrade, Intel/arm64 native smoke and curre
 screenshots gates open until the operator records candidate-specific results.
 
 In particular, fixture token restoration is not physical Fire reconnect evidence;
-Apple initial M1/M2 traffic is not complete two-stage pairing coverage; successful
+all five Apple two-stage loopback acceptance tests passed, covering successful
+pairing/reconnect and authentication failures. This does not replace
+candidate-specific physical pairing/reconnect checks. Successful
 loopback HTTPS does not authenticate a physical Fire receiver's identity. Fire's
 default self-signed/unpinned TLS is a trusted-LAN limitation. Electron OS-encrypted
 Apple/Fire credential persistence does not imply the historical Google PEM private

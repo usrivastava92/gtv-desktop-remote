@@ -79,6 +79,15 @@ The runner launches the actual package entry and built renderer, isolates each p
 
 See [the complete scenario matrix and fidelity boundaries](tests/integration/README.md). Mandatory CI runs the same suite under Xvfb and uploads failure-only traces, screenshots, video and sanitized protocol diagnostics; final build depends on the functional job. This does not certify firmware interoperability or physical macOS permissions/signing/menu-bar behavior.
 
+The Apple TV guardrail in `tests/integration/apple-tv.spec.ts` uses the independent
+`emulator/apple-tv-receiver.ts` receiver with the actual Electron app: both
+AirPlay/Companion SRP PIN stages, authenticated encrypted Companion reconnect,
+HID/RTI text, and safeStorage persistence/forget. It includes wrong-PIN,
+cancel/retry and tamper/replay/counter negatives. Cryptographic unit fixtures in
+`tests/unit/main/apple-crypto-vectors.test.ts` add RFC 8439/RFC 8032 vectors and
+independent SRP proof checks. These are local protocol/crypto tests, not physical
+Apple TV firmware validation or a claim that native acceptance has completed.
+
 ## Packaging
 
 Create a local unpacked app bundle for smoke testing:
@@ -97,11 +106,164 @@ yarn dist:linux  # Ubuntu amd64 DEB
 
 All packaging commands pass `--publish never`. `native-packages.yml` runs focused policy/discovery tests and builds unsigned experimental Windows/Linux workflow artifacts with read-only permissions; it cannot publish. Do not copy macOS node_modules to another OS.
 
-Windows retains the appId, uses current-user NSIS, ICO artwork and Start Menu/Desktop shortcuts, and preserves data during upgrade/uninstall. Electron-builder 26 supports ordinary certificate signing via `CSC_LINK` / `CSC_KEY_PASSWORD` and `win.signtoolOptions`, or separately configured Azure Trusted Signing (`win.azureSignOptions`). No publisher credentials/accounts were configured here. The gated workflow maps production `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` secrets and requires a genuine Windows signature; missing publisher setup prevents publication, not implementation or unsigned build-only CI. Validate publisher/timestamp natively; valid signing does not guarantee immediate SmartScreen reputation.
+The matching cloud native-package runners install NSIS/DEB and boot the installed
+executable with `scripts/native-installed-smoke.mjs`. This is explicitly a
+**returning-profile** boot: isolated user data contains only an ordinary
+acknowledged `onboarding.json` fixture, not integration configuration. Linux uses
+a real keyring and Openbox under Xvfb, not GNOME Shell; no sandbox-disabling switch
+is used. Checks cover actual window styles/minimize/restore, Windows Start Menu
+shortcut targets, Linux desktop-entry validity and X11 no-SKIP_TASKBAR policy,
+Settings, encrypted-storage availability, and reporting default-off/unconfigured.
+This **returning-profile installed-app smoke** does not prove first-run onboarding,
+interactive Explorer/GNOME Shell presentation, microphone prompts or physical-TV
+acceptance; those remain separate native/hardware checks.
+
+Main-process coverage can be inspected separately with
+`yarn vitest run --config vitest.main.config.ts --coverage [tests/unit/main/...]`.
+The `coverage-main` artifacts expose executed coverage without changing thresholds;
+selected portability checks are not comprehensive main-process coverage. Narrow
+Electron UI checks can use `yarn test:integration device-picker.spec.ts` or
+`yarn test:integration settings-scroll.spec.ts` after the required build/setup.
+
+Windows retains the appId, uses current-user NSIS, ICO artwork and Start Menu/Desktop shortcuts, and preserves data during upgrade/uninstall. Public NSIS builds are explicitly unsigned (`CSC_IDENTITY_AUTO_DISCOVERY=false`); no paid certificate or publisher credentials are required. A WinGet catalog entry does not provide an Authenticode signature or SmartScreen reputation. Do not disable OS security to install or test. macOS keeps its existing ad-hoc packaging; Apple Developer membership/notarization is not required by the release pipeline.
 
 Linux targets Ubuntu 24.04 GNOME amd64 DEB with matching t64 desktop/audio dependencies, libsecret, GNOME Keyring and session D-Bus. `desktopName`, executable and `syncDesktopName` coordinate launcher identity. Tray/global shortcuts are optional (Wayland best-effort); production never selects `basic_text` or disables the sandbox. Check apt installation, tray-free launcher access, locked/unlocked keyring behavior, and Xorg/native Wayland separately. Package dependencies alone do not establish a functioning session.
 
 Non-Mac hide means minimize, last-window close quits, and File → Quit is available. macOS retains its menu-bar/Dock policy and ZIP update/rollback. Non-Mac updates open the compatible NSIS/DEB in a browser for manual upgrade; login integration is unavailable. Microphone messaging follows the OS; only Google advertises voice.
+
+## Free Windows/Linux distribution
+
+Neither channel is live merely because its workflow exists. The current public
+v2.2.0 release has Mac assets only. Do not submit manifests for missing assets or
+dispatch these publishers before an authorized stable native release exists.
+`release.yml` retains manual actor/production approval gates and Homebrew updates.
+After its release job succeeds, separate reusable channel jobs receive the exact
+`v${next-version}` tag; a catalog/deployment failure does not undo or redefine app
+release correctness. Both publishers also accept an explicit stable `vX.Y.Z`
+through manual dispatch, allowing channel-only recovery without another app release.
+
+### APT owner setup
+
+Provisioned owner configuration: Pages uses GitHub Actions with HTTPS enforced;
+the `github-pages` environment allows `main` only. The protected `production`
+environment contains the dedicated free Ed25519 `APT_SIGNING_PRIVATE_KEY`;
+repository variable `APT_SIGNING_FINGERPRINT` is
+`2944B9BF24DCE605EF4DAC330A2C77A4D302A240`, expiring **2031-11-27**.
+No native release or Pages deployment has happened: configuration is not a live
+channel. The following steps document maintenance/recovery, not a request to
+replace the provisioned key. Private material and owner custody paths stay out of
+this repository.
+
+1. Enable **Settings → Pages → Build and deployment → Source: GitHub Actions**
+   in this public repository. No custom domain or paid service is needed.
+   Protect the `github-pages` environment with required reviewers and restrict
+   deployment branches to reviewed `main`. The workflow requires `contents: read`,
+   `pages: write` and `id-token: write`; insufficient permissions fail deployment.
+2. Generate a **dedicated** GPG signing key, not a personal/reused private key.
+   On a secure owner machine with GPG, an example is:
+
+   ```sh
+   gpg --quick-generate-key 'GTV Remote APT <YOUR_EMAIL>' rsa3072 sign 1y
+   gpg --with-colons --fingerprint 'GTV Remote APT'
+   gpg --armor --export-secret-keys FULL_PRIMARY_FINGERPRINT
+   ```
+
+   Use the full primary fingerprint (40 or 64 hex characters), not a short key ID.
+   Keep an offline backup/revocation certificate and plan renewal before expiry.
+   The unattended CI key must be usable without a passphrase prompt; protect its
+   private export with GitHub secret storage and environment approval rather than
+   putting it in a file/commit/log. Never reuse existing OAuth or personal keys.
+
+3. Set Actions secret **`APT_SIGNING_PRIVATE_KEY`** to that ASCII-armored private
+   export and Actions variable **`APT_SIGNING_FINGERPRINT`** to the expected full
+   primary fingerprint. Store the secret in the protected **`production`**
+   environment; the signing job uses that environment for both manual/reusable
+   calls. The non-secret variable may be repository-level or in `production`.
+   A separate `github-pages` job deploys only the public artifact, without the key.
+   Publish the expected public fingerprint in reviewed README/release notes before
+   users bootstrap.
+4. After a real native release, dispatch **Publish APT repository** with its exact
+   tag. The workflow rejects drafts/prereleases, ambiguous assets, incorrect
+   names/versions and missing/mismatched GitHub SHA256 digests. It imports the key
+   through stdin into a temporary mode-700 `GNUPGHOME`, runs actual `dpkg-deb`/GPG,
+   validates both signatures using only the exported key, then uploads/deploys
+   Pages. No app release/tag is created by this workflow.
+
+The site is `https://usrivastava92.github.io/gtv-desktop-remote/`; the package is
+`gtv-desktop-remote`, distribution `stable`, component `main`, architecture `amd64`.
+Follow the README's Deb822 `Signed-By` bootstrap, pinning both the keyring path and
+the expected full fingerprint so an unexpected additional key is not trusted.
+Run `apt update` before every install/upgrade: each deployment
+contains only one current package, not historical versions, so stale indexes can
+reference removed files. Do not disable signature verification.
+
+`scripts/build-apt-repository.mjs --deb PATH --output-dir NEW_DIR
+--signing-fingerprint FULL_HEX` reads real control fields with `dpkg-deb`, preserves
+dependencies/description, streams package copying/SHA256, and creates
+`pool/main/g/gtv-desktop-remote/`, `dists/stable/main/binary-amd64/Packages{,.gz}`,
+`Release`, `InRelease`, `Release.gpg`, and `apt-repo.asc`. The output directory must
+not already exist; failed signing removes its incomplete output. GPG uses the
+caller's `GNUPGHOME`. Local generation does not deploy anything.
+
+GitHub Pages has a 1 GB published-site limit and a soft 100 GB/month bandwidth
+limit; check [current Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)
+before enabling it and monitor usage. One current DEB limits storage, not download
+bandwidth. Do not buy services automatically if the free quota becomes unsuitable.
+
+Public standard GitHub runners and Pages need no paid subscription, certificate,
+domain or hosting. This is not unlimited or guaranteed-zero billing:
+[Actions artifact storage is metered](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+and shares account allowances. Existing release artifacts retain for one day.
+For an absolute no-spend boundary, the owner should keep the Actions paid-usage
+budget at **$0**; this implementation does not change account-wide billing.
+
+### WinGet owner setup
+
+The proposed identifier is **`usrivastava92.GTVRemote`**, publisher
+`usrivastava92`, package name **GTV Remote**. It is not an existing listing claim;
+the submitter checks identifier availability at actual submission. The workflow
+downloads the exact public versioned Windows asset and verifies its GitHub SHA256
+before rendering installer/default-locale/version manifests.
+
+Run **Publish WinGet manifest** with exact `tag` and `submit: false` to prepare
+reviewable manifest artifacts only. For real fork/PR submission, provide optional
+Actions secret **`WINGET_SUBMISSION_TOKEN`**, a dedicated credential with `public_repo`
+access for the maintainer's fork of `microsoft/winget-pkgs`; do not copy existing
+user OAuth credentials into CI. Dispatch `submit: true` (the release caller does
+this after successful release). Without the credential, the workflow produces
+manifests and explicitly reports that submission did not happen. A successful PR
+is still not catalog acceptance: upstream review/validation must complete before
+README install/upgrade commands work. No Store account or paid signing certificate
+is required, and unsigned installers can still produce OS warnings.
+
+Equivalent local preparation (no submission without `--submit`):
+
+```sh
+node scripts/submit-winget-manifest.mjs --tag vX.Y.Z \
+  --repository usrivastava92/gtv-desktop-remote --output-dir /tmp/gtv-winget-manifests
+```
+
+Add `--submit` only when deliberately requesting a real upstream PR and provide
+the dedicated `WINGET_SUBMISSION_TOKEN` through the environment, not CLI arguments.
+Public release lookup/download needs no credential. Missing GitHub asset digest
+fails closed; publish a verifiable native asset rather than bypass integrity.
+
+### Focused distribution checks
+
+On a machine with free `dpkg-deb` and GPG installed (Ubuntu: `sudo apt install
+dpkg-dev gnupg`; macOS: `brew install dpkg gnupg`), run:
+
+```sh
+node --test tests/distribution/apt-repository.test.mjs
+node --test tests/distribution/winget*.test.mjs
+```
+
+APT tests build tiny real DEBs, generate temporary real GPG keys, validate package
+and index hashes/sizes, verify both signatures with exported public material, and
+reject tampering/invalid metadata/missing secrets. Missing native tools are an
+actionable failure, not skipped signing assertions. PR/push distribution CI installs
+the free tools and runs `node --test tests/distribution/*.test.mjs`. These checks neither
+publish nor establish native app/runtime/TV acceptance.
 
 ## Resetting Local App State
 
@@ -410,7 +572,7 @@ allow-list and production-environment approval gates.
 - Portable Google mDNS replaces the active `dns-sd` subprocess while retaining remote/Cast/ADB identities and ports. Fire DIAL readiness and credential fail-closed behavior are unchanged.
 - Windows x64 NSIS/Ubuntu amd64 DEB targets/icons, portable scripts, tray-independent non-Mac access and manual updates. Native build-only CI never publishes.
 - Independent default-off usage/error consent, thin hosted Aptabase/Sentry adapters, public build configuration and bounded failure isolation. No native dumps or raw diagnostic forwarding.
-- The existing manually authorized release builds all approved desktop targets, retaining actor/environment approval and requiring genuine Windows publisher signing before publication. Missing signing setup cannot silently drop Windows/Linux artifacts. No workflow was dispatched here.
+- The existing manually authorized release builds all approved desktop targets, retaining actor/environment approval. Windows is unsigned and needs no paid certificate; Windows/Linux artifacts remain mandatory. Separate WinGet/APT jobs run only after successful app release. No workflow was dispatched here.
 - Native installer/runtime, signing/notarization, microphone/privacy prompts, keyring/session and physical-TV interoperability remain unverified for these changes. No physical experiments/publication were performed.
 
 ### v3 release acceptance checklist
@@ -512,7 +674,7 @@ along with full installed-package/architecture acceptance.
 - The `CI` workflow validates install, typecheck, lint, format, and build for
   every push and pull request.
 - `Native desktop packages` builds experimental Windows/Linux artifacts on matching runners with focused policy/discovery checks and no publishing capability.
-- `Release` stays manual and approval-gated. It builds macOS DMG/ZIP, signed Windows x64 NSIS and Ubuntu amd64 DEB, then attaches them to the same authorized release and updates Homebrew. Missing Windows signing setup fails packaging and prevents publication; build-only native CI does not require signing.
+- `Release` stays manual and approval-gated. It builds macOS DMG/ZIP, unsigned Windows x64 NSIS and Ubuntu amd64 DEB, attaches them to the same authorized release and updates Homebrew. Only after success do separate WinGet/APT publishers run; channel setup/failure is not an app build/signing requirement.
 
 ### Who can trigger a release
 

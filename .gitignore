@@ -17,6 +17,7 @@ build
 
 **/**.log
 coverage
+coverage-main/
 captures
 /test-results/
 /playwright-report/

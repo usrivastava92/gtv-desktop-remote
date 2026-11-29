@@ -8,6 +8,8 @@ on:
       - 'assets/icons/**'
       - 'scripts/**'
       - 'tests/unit/main/**'
+      - 'tests/integration/**'
+      - 'vitest.main.config.ts'
       - 'package.json'
       - 'yarn.lock'
       - '.yarn/**'
@@ -40,15 +42,73 @@ jobs:
       - run: corepack enable
       - run: yarn install --immutable
       - name: Deterministic portability and discovery checks
-        run: yarn test tests/unit/main/googleDiscovery.test.ts tests/unit/main/desktopPolicy.test.ts tests/unit/main/manualUpdater.test.ts
+        run: yarn vitest run --config vitest.main.config.ts --coverage tests/unit/main/googleDiscovery.test.ts tests/unit/main/desktopPolicy.test.ts tests/unit/main/manualUpdater.test.ts
       - name: Build native installer without publishing
         run: yarn dist:${{ matrix.platform }}
         env:
           # CI packages are unsigned validation artifacts, not a signed release.
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          GTV_APTABASE_APP_KEY: ''
+          GTV_SENTRY_DSN: ''
+      - name: Install and boot NSIS app (returning profile)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = @(Get-ChildItem release/*.exe)
+          if ($installer.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
+          $install = Join-Path $env:RUNNER_TEMP 'gtv-installed'
+          $process = Start-Process -FilePath $installer[0].FullName -ArgumentList @('/S', "/D=$install") -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "NSIS install failed: $($process.ExitCode)" }
+          $exe = Join-Path $install 'GTV Remote.exe'
+          if (-not (Test-Path $exe)) { throw "Installed executable missing: $exe" }
+          $shortcut = Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs/GTV Remote.lnk'
+          if (-not (Test-Path $shortcut)) { throw 'Installed Start Menu entry missing' }
+          $target = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
+          if ($target -ne $exe) { throw "Start Menu target mismatch: $target" }
+          node scripts/native-installed-smoke.mjs "$exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install DEB and native desktop prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ./release/*.deb xvfb xauth openbox x11-utils desktop-file-utils dbus-x11 gnome-keyring libsecret-tools
+      - name: Boot installed DEB app (returning profile, real keyring)
+        if: runner.os == 'Linux'
+        run: |
+          executable=$(command -v gtv-desktop-remote)
+          test -x "$executable"
+          # Single-quoted child script intentionally expands sandbox variables in bash.
+          # shellcheck disable=SC2016
+          xvfb-run -a --server-args="-screen 0 1280x1024x24" dbus-run-session -- bash -euo pipefail -c '
+            sandbox=$(mktemp -d)
+            trap '\''rm -rf "$sandbox"'\'' EXIT
+            export XDG_RUNTIME_DIR="$sandbox/runtime"
+            export XDG_DATA_HOME="$sandbox/data"
+            export XDG_CURRENT_DESKTOP=GNOME
+            mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME"
+            openbox >"$sandbox/window-manager.log" 2>&1 &
+            keyring_environment=$(printf "%s" "isolated-native-keyring" | gnome-keyring-daemon --unlock --components=secrets)
+            eval "$keyring_environment"
+            export GNOME_KEYRING_CONTROL
+            keyring_environment=$(gnome-keyring-daemon --start --components=secrets)
+            eval "$keyring_environment"
+            export GNOME_KEYRING_CONTROL
+            printf "%s" "native-probe" | timeout 10s secret-tool store --label="Native package prerequisite" application gtv-native-smoke
+            test "$(timeout 10s secret-tool lookup application gtv-native-smoke)" = native-probe
+            timeout 10s secret-tool clear application gtv-native-smoke
+            node scripts/native-installed-smoke.mjs "$GTV_INSTALLED_EXECUTABLE"
+          '
+      - name: Upload main-process coverage visibility (selected portability checks)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: main-coverage-${{ matrix.platform }}
+          path: coverage-main/
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@v7
         with:
           name: experimental-${{ matrix.platform }}-x64
           path: release/*.${{ matrix.extension }}
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1

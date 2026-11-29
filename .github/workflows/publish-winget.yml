@@ -1,0 +1,67 @@
+name: Publish WinGet manifests
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Exact stable release tag (vX.Y.Z)
+        required: true
+        type: string
+      submit:
+        description: Request upstream community review when a dedicated credential is configured
+        default: true
+        type: boolean
+    secrets:
+      WINGET_SUBMISSION_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact existing stable release tag (vX.Y.Z)
+        required: true
+        type: string
+      submit:
+        description: Submit an actual microsoft/winget-pkgs pull request
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: winget-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Verify public release and prepare or submit manifests
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          REQUEST_SUBMIT: ${{ inputs.submit }}
+          WINGET_SUBMISSION_TOKEN: ${{ secrets.WINGET_SUBMISSION_TOKEN }}
+        shell: bash
+        run: |
+          args=(--tag "$RELEASE_TAG" --repository "$SOURCE_REPOSITORY" --output-dir "$RUNNER_TEMP/winget-manifests")
+          if [[ "$REQUEST_SUBMIT" == "true" && -n "$WINGET_SUBMISSION_TOKEN" ]]; then
+            args+=(--submit)
+          elif [[ "$REQUEST_SUBMIT" == "true" ]]; then
+            echo '::warning::WinGet submission NOT performed: configure a dedicated WINGET_SUBMISSION_TOKEN with public_repo access. Only verified manifests will be prepared; the channel is not live.'
+            echo 'WinGet submission NOT performed: configure the optional dedicated WINGET_SUBMISSION_TOKEN repository secret (public_repo access), then rerun this workflow with submit enabled.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          node scripts/submit-winget-manifest.mjs "${args[@]}"
+      - name: Preserve generated manifests even if submission fails
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: winget-manifests-${{ inputs.tag }}
+          path: ${{ runner.temp }}/winget-manifests/*.yaml
+          if-no-files-found: warn

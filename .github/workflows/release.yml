@@ -177,7 +177,7 @@ jobs:
           retention-days: 1
 
   build-desktop:
-    name: Build desktop beta installers
+    name: Build desktop installers
     needs: build-macos
     if: needs.build-macos.outputs.will-release == 'true'
     environment: production
@@ -210,12 +210,11 @@ jobs:
           CANDIDATE_VERSION: ${{ needs.build-macos.outputs.next-version }}
         run: node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync('package.json','utf8')); p.version=process.env.CANDIDATE_VERSION; fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');"
       - run: yarn build
-      - name: Package Windows with required publisher signature
+      - name: Package unsigned Windows installer
         if: matrix.platform == 'win'
         env:
-          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: yarn electron-builder --win nsis --x64 --publish never -c.forceCodeSigning=true
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: yarn electron-builder --win nsis --x64 --publish never
       - name: Package Ubuntu DEB
         if: matrix.platform == 'linux'
         run: yarn electron-builder --linux deb --x64 --publish never
@@ -396,3 +395,27 @@ jobs:
 
           git commit -m "Update gtv-desktop-remote to ${RELEASE_VERSION}"
           git push origin HEAD:main
+
+  # Catalog/deployment failures are separate jobs; they cannot undo the app release.
+  publish-apt:
+    needs: [release, build-macos]
+    if: needs.release.result == 'success' && needs.build-macos.outputs.will-release == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/publish-apt.yml
+    with:
+      tag: v${{ needs.build-macos.outputs.next-version }}
+
+  publish-winget:
+    needs: [release, build-macos]
+    if: needs.release.result == 'success' && needs.build-macos.outputs.will-release == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/publish-winget.yml
+    with:
+      tag: v${{ needs.build-macos.outputs.next-version }}
+      submit: true
+    secrets:
+      WINGET_SUBMISSION_TOKEN: ${{ secrets.WINGET_SUBMISSION_TOKEN }}

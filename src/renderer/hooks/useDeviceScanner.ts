@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { DiscoveredDevice } from '../../shared/types';
 import { getDesktopApi } from '../api';
@@ -15,16 +15,23 @@ import { getDesktopApi } from '../api';
 export function useDeviceScanner() {
   const [discoveredDevices, setDiscoveredDevices] = useState<DiscoveredDevice[]>([]);
   const [scanning, setScanning] = useState(false);
+  const inFlight = useRef<Promise<DiscoveredDevice[]> | null>(null);
 
-  async function handleScanDevices() {
+  function handleScanDevices(): Promise<DiscoveredDevice[]> {
+    if (inFlight.current) return inFlight.current;
     setScanning(true);
-    try {
-      const devices = await getDesktopApi().scanDevices();
-      setDiscoveredDevices(devices);
-      return devices;
-    } finally {
-      setScanning(false);
-    }
+    // Publish ownership before invoking the bridge, including synchronous errors.
+    inFlight.current = Promise.resolve().then(async () => {
+      try {
+        const devices = await getDesktopApi().scanDevices();
+        setDiscoveredDevices(devices);
+        return devices;
+      } finally {
+        inFlight.current = null;
+        setScanning(false);
+      }
+    });
+    return inFlight.current;
   }
 
   return { discoveredDevices, setDiscoveredDevices, scanning, handleScanDevices };
