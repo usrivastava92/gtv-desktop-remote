@@ -112,23 +112,10 @@ matrix remain unverified. Local protocol tests are not firmware validation. See 
 
 ---
 
-## Screenshots
+## Demo
 
 <div align="center">
-  <table>
-    <tr>
-      <td align="center" width="50%">
-        <img src="assets/screenshots/remote.png" alt="Connected remote controls screen" width="320" />
-        <br />
-        <sub><strong>Remote controls</strong></sub>
-      </td>
-      <td align="center" width="50%">
-        <img src="assets/screenshots/device-discovery.png" alt="Connected device management screen" width="320" />
-        <br />
-        <sub><strong>Device management</strong></sub>
-      </td>
-    </tr>
-  </table>
+  <img src="assets/screenshots/demo.gif" alt="GTV Remote pairing, remote controls, and Google Assistant demo" width="360" />
 </div>
 
 ---
