@@ -1,6 +1,6 @@
 # Reporting privacy
 
-GTV Remote offers separate usage and error reporting. Both are on by default for a new profile and can be turned off independently in Settings. Existing saved choices, including opt-outs, are preserved. Remote-control features work without either stream.
+GTV Remote offers separate usage and error reporting. Both are on by default for a new profile and can be turned off independently in Settings. Existing saved choices, including opt-outs, are preserved. A stream is unavailable when its public build key is not configured. Remote-control features work without either stream.
 
 ## Usage reporting
 
@@ -8,13 +8,13 @@ When enabled, the app sends PostHog events named `first_activation`, `activity_d
 
 Each profile receives a stable random installation UUID, stored locally and preserved across app updates. It is not shared by the installer or across separate profiles. The installation ID makes an installation—not a person—distinct. Counts and DAU/MAU therefore represent distinct installation IDs seen during the relevant period, not people or an exact count of installed copies; one person may use multiple profiles/installations, and people may share a profile.
 
-There is no session replay, autocapture, or hardware-data collection. PostHog receives request network metadata, including the request IP address; the application does not put IP addresses in event fields. Usage reporting is configured for PostHog's EU host using a public project token (the `phc_…` project token, not a personal `phx_…` token). PostHog advertises an EU free tier with up to 1 million events per month and no credit card required; verify current terms before relying on quotas. No actual PostHog account has been configured or verified for this project, so live delivery and project retention settings are not claimed.
+There is no session replay, autocapture, or hardware-data collection. PostHog receives request network metadata, including the request IP address; the application does not put IP addresses in event fields. Usage reporting is configured for PostHog's EU host using a public project token (the `phc_…` project token, not a personal `phx_…` token). Project administrators must disable IP data capture; events include `$geoip_disable: true` to prevent geolocation enrichment. PostHog advertises an EU free tier with up to 1 million events per month and no credit card required; verify current terms before relying on quotas.
 
-Turning usage reporting off stops that stream immediately. At shutdown, the app makes one best-effort `reporting_disabled` notification; it may not arrive, and previously delivered bytes cannot be recalled. Normal shutdown sends no usage event.
+Turning usage reporting off aborts pending usage requests and makes one final best-effort `reporting_disabled` notification with the same installation ID. The notification may not arrive, and previously delivered bytes cannot be recalled. Normal shutdown sends no usage event.
 
 ## Error reporting
 
-When enabled, Sentry receives sanitized error categories, app-relative stack-frame locations, process, release, and structured renderer-exit information. The app does not send native crash dumps.
+When enabled, Sentry receives sanitized error categories, app-relative stack-frame locations, process, release, and structured renderer-exit information. Arbitrary messages, local paths, TV data, logs, audio, breadcrumbs, session replay, tracing and native crash dumps are excluded. This deliberately limits forensic detail.
 
 Sentry Developer advertises a 30-day lookback; that does not mean all stored copies are deleted after 30 days. Before enabling ingestion, the Sentry project's **Prevent Storing of IP Addresses** setting (`scrubIPAddresses: true`) must be enabled; Sentry may add sender IP server-side otherwise.
 
@@ -29,4 +29,4 @@ If source-map uploads are configured, private upload tokens must stay in CI and 
 ## Vendor information
 
 - [PostHog privacy](https://posthog.com/privacy) · [PostHog pricing](https://posthog.com/pricing)
-- [Sentry privacy policy](https://sentry.io/privacy/) · [Sentry pricing and retention](https://sentry.io/pricing/)
+- [Sentry privacy policy](https://sentry.io/privacy/) · [Sentry pricing and retention](https://sentry.io/pricing/) · [Sentry data management](https://docs.sentry.io/platforms/javascript/guides/electron/data-management/)

@@ -276,40 +276,15 @@ Click the gear at the far right of the device, pairing, or remote header to open
 
 Click or focus the show/hide shortcut control, then press and release the actual keys and click **Save**. For example, hold Control and Option and press G on Mac to record **Ctrl+Opt+G** (**Ctrl+Alt+G** on Windows), then release G to finish recording. Meta is displayed as **Cmd** on Mac and **Win** on Windows. Use modifiers plus a letter, digit, or F1–F24; at least one modifier must be other than Shift. Modifier presses preview the combination; unsupported keys explain what is supported. After a supported chord is pressed, the control previews it and asks you to release the keys; recording finishes only when that chord's letter, digit, or function key is released. **Escape** cancels recording without closing Settings; **Tab**, leaving the control, or closing the view also cancels, including while a captured key is still held. While recording, this app temporarily releases its global shortcut so recording that same chord cannot hide the window, then restores it after the captured key is released or recording is cancelled. If another app takes the binding during recording, Settings reports that it could not be restored rather than claiming it is active; the menu bar remains usable. Recorded shortcuts are stored internally in Electron accelerator format, not display labels, and saved across restarts. A failed replacement keeps the previous working shortcut. If the saved shortcut is occupied on startup, Settings shows the problem; the menu bar still opens the remote.
 
-### Usage statistics and error reports
+### Privacy
 
-Usage and error reporting are on by default for a new profile and can be turned off independently. Existing saved choices are preserved. Either stream may be unavailable if its public build key is not configured. Withdrawal aborts pending requests best-effort and drops unsent work. Delivered bytes cannot be recalled.
-
-- **Usage → PostHog EU:** first activation, UTC-day activity and successful TV-family use are associated with a stable random installation UUID stored per profile and preserved across updates. It is not shared by the installer. DAU/MAU count distinct installation IDs, not people; these are not counts of people or an exact census of installations. Events do not contain TV identity/IP/model, text, voice, credentials, raw paths, locale or exact OS version. There is no session replay, autocapture or hardware-data collection. The service receives network metadata such as request IP. The public PostHog project token uses the `phc_` prefix, not personal `phx_` credentials. PostHog advertises an EU free tier up to 1 million events/month without a credit card; verify current terms. No actual PostHog account has been configured or verified, so live delivery and project-specific retention are not claimed.
-- **Errors → hosted Sentry:** bounded JavaScript categories/process labels, app version and canonical app-relative stack locations only. Arbitrary messages, local paths, TV data, logs/captures, audio, breadcrumbs, replay, tracing and native dumps are excluded. This deliberately sacrifices forensic detail. The Developer plan currently advertises a **30-day lookback**; that does not guarantee deletion of every copy/backup after 30 days. Sentry's **Prevent Storing of IP Addresses** setting (`scrubIPAddresses: true`) must be enabled before ingestion; historical verification is not evidence of the current project setting. [Sentry data management](https://docs.sentry.io/platforms/javascript/guides/electron/data-management/).
-
-Both streams use bounded memory-only best-effort delivery, with no retries/disk backlog. Offline/send failures must not interrupt controls. Existing local diagnostics stay separate and are not uploaded. Turning usage off sends one final best-effort usage-disabled notification at shutdown; ordinary shutdown sends no usage event. Dashboards exclude nonconsenting, offline and failed deliveries.
+Usage statistics and error reporting are on by default and can be turned off independently in Settings. See the [privacy policy](PRIVACY.md) for details.
 
 ---
 
 ## Troubleshooting
 
-**TV not appearing in the scan?**
-
-- Confirm the TV and Mac are on the same Wi-Fi network.
-- In macOS **System Settings → Privacy & Security → Local Network**, allow **GTV Remote**, then scan again.
-- For Google TV/Android TV, confirm Android TV Remote Service is enabled. For Apple/Fire, confirm the TV is awake and its local-network services are available.
-- Try re-running the network scan.
-
-**Pairing not completing?**
-
-- Start a fresh pairing session and enter the latest code shown on the TV screen.
-- Google TV codes contain six hexadecimal characters (`0–9`, `A–F`); `O` is not valid. Apple and Fire PINs contain four decimal digits; Apple requires two separate stages.
-- After a Google certificate-hash validation error, select the device again to request a fresh code. If it persists with the exact new code, report the app version and TV model/firmware.
-- For Apple/Fire credential-save errors, check macOS Keychain access. Credentials are not saved in plaintext as a fallback.
-- Removing a saved device deletes its local credentials and requires pairing again; use this only when deliberately replacing a revoked or unusable pairing, not as a routine upgrade step.
-
-**App not opening or only showing the menubar icon?**
-
-- If macOS blocks launch, use **System Settings** → **Privacy & Security** → **Open Anyway**.
-- If the menubar icon appears but the window does not, click the menubar icon or press `Cmd+Shift+G`.
-- If it still fails, attach the app log from `~/Library/Application Support/GTV Remote/gtv-remote.log` to your issue.
-- Also include your macOS version, Mac model/processor, install method (`.dmg`, Homebrew, or source), and whether the menubar icon appears.
+See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for discovery, pairing, and app-launch help.
 
 ---
 
