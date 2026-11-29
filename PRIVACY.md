@@ -1,22 +1,26 @@
-# Optional reporting privacy
+# Reporting privacy
 
-GTV Remote offers separate, optional usage and error reporting. Both are off by default and require independent consent. Remote-control features work without either option.
+GTV Remote offers separate usage and error reporting. Both are on by default for a new profile and can be turned off independently in Settings. Existing saved choices, including opt-outs, are preserved. Remote-control features work without either stream.
 
 ## Usage reporting
 
-When enabled, the app sends Aptabase events named `first_consented_activation`, `activity_day`, and `provider_used_day`. Fields include timestamp, schema version, stable/beta/unknown release channel, a direct-protocol SDK marker, coarse operating-system family, app version, and (for provider events) TV family; they do not include TV identifiers or names. Activity/provider events are daily and use an ephemeral in-memory protocol session that rotates daily.
+When enabled, the app sends PostHog events named `first_activation`, `activity_day`, `provider_used_day`, and `reporting_disabled`. Events contain only the documented event fields: timestamp, app version, coarse operating-system family, release channel, event schema and (for provider use) TV family. They exclude TV identifiers and names.
 
-Aptabase derives a daily identity from request IP address and User-Agent. Its published retention is up to five years, and individual event deletion is unavailable through the service.
+Each profile receives a stable random installation UUID, stored locally and preserved across app updates. It is not shared by the installer or across separate profiles. The installation ID makes an installation—not a person—distinct. Counts and DAU/MAU therefore represent distinct installation IDs seen during the relevant period, not people or an exact count of installed copies; one person may use multiple profiles/installations, and people may share a profile.
+
+There is no session replay, autocapture, or hardware-data collection. PostHog receives request network metadata, including the request IP address; the application does not put IP addresses in event fields. Usage reporting is configured for PostHog's EU host using a public project token (the `phc_…` project token, not a personal `phx_…` token). PostHog advertises an EU free tier with up to 1 million events per month and no credit card required; verify current terms before relying on quotas. No actual PostHog account has been configured or verified for this project, so live delivery and project retention settings are not claimed.
+
+Turning usage reporting off stops that stream immediately. At shutdown, the app makes one best-effort `reporting_disabled` notification; it may not arrive, and previously delivered bytes cannot be recalled. Normal shutdown sends no usage event.
 
 ## Error reporting
 
 When enabled, Sentry receives sanitized error categories, app-relative stack-frame locations, process, release, and structured renderer-exit information. The app does not send native crash dumps.
 
-Sentry Developer advertises a 30-day lookback; that does not mean all stored copies are deleted after 30 days.
+Sentry Developer advertises a 30-day lookback; that does not mean all stored copies are deleted after 30 days. Before enabling ingestion, the Sentry project's **Prevent Storing of IP Addresses** setting (`scrubIPAddresses: true`) must be enabled; Sentry may add sender IP server-side otherwise.
 
 ## Data boundaries and delivery
 
-Uploaded fields exclude TV IDs, names, IP addresses, model, PIN, token, text, audio, logs, raw paths, and raw exception content. Network endpoints still observe the request IP address even when it is not included in event payload fields. Vendors may also receive request metadata such as User-Agent.
+Uploaded fields exclude TV IDs, names, IP addresses, model, PIN, token, text, audio, logs, raw paths, and raw exception content. Network endpoints still observe request IP addresses even when they are not included in event payload fields. Vendors may also receive request metadata such as User-Agent.
 
 Reports use bounded in-flight requests, are memory-only, and are best effort; there is no disk-backed queue or automatic retry backlog. Requests have timeouts, and offline reports may be dropped. Turning reporting off aborts unsent work where possible, but cannot recall bytes already sent. If saving a withdrawal fails, that reporting stream stays off for this run and the app warns that the change may not survive restart. Enabling requires successful preference persistence. The app does not collect an uninstall event or an exact census of installed copies.
 
@@ -24,5 +28,5 @@ If source-map uploads are configured, private upload tokens must stay in CI and 
 
 ## Vendor information
 
-- [Aptabase privacy policy](https://aptabase.com/legal/privacy) · [Aptabase pricing and retention](https://aptabase.com/pricing)
+- [PostHog privacy](https://posthog.com/privacy) · [PostHog pricing](https://posthog.com/pricing)
 - [Sentry privacy policy](https://sentry.io/privacy/) · [Sentry pricing and retention](https://sentry.io/pricing/)

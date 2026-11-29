@@ -60,7 +60,7 @@ vi.mock('@sentry/electron/main', () => ({
   },
 }));
 const config = {
-  aptabaseAppKey: 'A-EU-test123',
+  posthogProjectKey: 'phc_test123',
   sentryDsn: 'https://public@o1.ingest.sentry.io/123',
   releaseChannel: 'unknown',
 };
@@ -87,8 +87,8 @@ afterEach(() => {
 });
 describe('memory-only vendor adapters', () => {
   it('allows only public hosted endpoints and minimizes exact protocol fields', () => {
-    expect(usageEndpoint('A-EU-test123')).toBe('https://eu.aptabase.com/api/v0/event');
-    expect(usageEndpoint('A-SH-test')).toBeNull();
+    expect(usageEndpoint('phc_test123')).toBe('https://eu.i.posthog.com/i/v1/analytics/events');
+    expect(usageEndpoint('invalid')).toBeNull();
     expect(sentryEndpoint('https://public@attacker.example/123')).toBeNull();
     expect(sentryEndpoint('http://public@sentry.io/123')).toBeNull();
     expect(sentryEndpoint('https://public:SECRET@sentry.io/123')).toBeNull();
@@ -99,9 +99,21 @@ describe('memory-only vendor adapters', () => {
       'ephemeral'
     );
     expect(payload).toMatchObject({
-      eventName: 'provider_used_day',
-      props: { schema: 1, channel: 'unknown', family: 'fire_tv' },
-      systemProps: { appVersion: '3.0.0', osName: 'Linux' },
+      batch: [
+        {
+          event: 'provider_used_day',
+          distinct_id: 'ephemeral',
+          options: { process_person_profile: false },
+          properties: {
+            schema: 1,
+            channel: 'unknown',
+            family: 'fire_tv',
+            app_version: '3.0.0',
+            os: 'Linux',
+            $geoip_disable: true,
+          },
+        },
+      ],
     });
     const json = JSON.stringify(payload);
     for (const forbidden of [
@@ -119,50 +131,94 @@ describe('memory-only vendor adapters', () => {
     const h = intercept();
     const transport = new MemoryTransport();
     const promises = Array.from({ length: 1000 }, () =>
-      transport.post('https://eu.aptabase.com/api/v0/event', {}, '{}')
+      transport.post('https://eu.i.posthog.com/i/v1/analytics/events', {}, '{}')
     );
     expect(h.request).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(5000);
     await Promise.all(promises);
     expect(h.requests.every((request) => request.destroy.mock.calls.length === 1)).toBe(true);
     expect(h.request).toHaveBeenCalledTimes(2);
-    const pending = transport.post('https://eu.aptabase.com/api/v0/event', {}, '{}');
+    const pending = transport.post('https://eu.i.posthog.com/i/v1/analytics/events', {}, '{}');
     transport.stop();
     await pending;
-    await transport.post('https://eu.aptabase.com/api/v0/event', {}, '{}');
+    await transport.post('https://eu.i.posthog.com/i/v1/analytics/events', {}, '{}');
     expect(h.request).toHaveBeenCalledTimes(3);
     expect(required(h.requests[2]).destroy).toHaveBeenCalledOnce();
   });
   it('observes offline and synchronous request failures without rejection', async () => {
     const h = intercept();
     const transport = new MemoryTransport();
-    const pending = transport.post('https://eu.aptabase.com/api/v0/event', {}, '{}');
+    const pending = transport.post('https://eu.i.posthog.com/i/v1/analytics/events', {}, '{}');
     required(h.requests[0]).emit('error', new Error('offline SECRET'));
     await expect(pending).resolves.toBeUndefined();
     h.request.mockImplementationOnce(() => {
       throw new Error('request failure');
     });
     await expect(
-      transport.post('https://eu.aptabase.com/api/v0/event', {}, '{}')
+      transport.post('https://eu.i.posthog.com/i/v1/analytics/events', {}, '{}')
     ).resolves.toBeUndefined();
     transport.stop();
   });
-  it('sends actual Aptabase protocol payload and stops without replay after re-opt-in', async () => {
+  it('sends PostHog v1 payload and stops without replay after re-opt-in', async () => {
     const h = intercept();
-    const adapter = await createUsageAdapter(config, metadata);
+    const installationId = 'stable-installation-id';
+    const adapter = await createUsageAdapter(config, metadata, installationId);
     const pending = adapter.send({ name: 'activity_day' });
-    expect(required(h.request.mock.calls[0])[0]).toBe('https://eu.aptabase.com/api/v0/event');
-    const first = JSON.parse(requestBody(h.requests, 0)) as { sessionId: string };
+    expect(required(h.request.mock.calls[0])[0]).toBe(
+      'https://eu.i.posthog.com/i/v1/analytics/events'
+    );
+    const first = JSON.parse(requestBody(h.requests, 0)) as {
+      batch: { distinct_id: string; options: object; properties: object }[];
+    };
+    const firstEvent = required(first.batch[0]);
+    expect(firstEvent.distinct_id).toBe(installationId);
+    expect(firstEvent.options).toEqual({ process_person_profile: false });
+    expect(firstEvent.properties).toMatchObject({ $geoip_disable: true });
     await adapter.stop();
     await pending;
     await adapter.send({ name: 'activity_day' });
     expect(h.request).toHaveBeenCalledOnce();
-    const next = await createUsageAdapter(config, metadata);
+    const next = await createUsageAdapter(config, metadata, installationId);
     const nextSend = next.send({ name: 'activity_day' });
-    const second = JSON.parse(requestBody(h.requests, 1)) as { sessionId: string };
-    expect(second.sessionId).not.toBe(first.sessionId);
+    const nextPayload = JSON.parse(requestBody(h.requests, 1)) as typeof first;
+    expect(required(nextPayload.batch[0]).distinct_id).toBe(installationId);
     await next.stop();
     await nextSend;
+  });
+  it('limits pending reporting-disabled notifications to one across rapid adapter restarts', async () => {
+    vi.useFakeTimers();
+    const h = intercept();
+    const installationId = 'stable-installation-id';
+    const first = await createUsageAdapter(config, metadata, installationId);
+    const ordinary = first.send({ name: 'activity_day' });
+    const final = first.stop({ name: 'reporting_disabled' });
+    expect(required(h.requests[0]).destroy).toHaveBeenCalledOnce();
+    expect(h.request).toHaveBeenCalledTimes(2);
+    const body = JSON.parse(requestBody(h.requests, 1)) as {
+      batch: { event: string; distinct_id: string }[];
+    };
+    const finalEvent = required(body.batch[0]);
+    expect(finalEvent.event).toBe('reporting_disabled');
+    expect(finalEvent.distinct_id).toBe(installationId);
+
+    await ordinary;
+    await first.send({ name: 'activity_day' });
+    await first.stop({ name: 'reporting_disabled' });
+    expect(h.request).toHaveBeenCalledTimes(2);
+    const second = await createUsageAdapter(config, metadata, installationId);
+    const secondFinal = second.stop({ name: 'reporting_disabled' });
+    expect(h.request).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    await final;
+    await secondFinal;
+    expect(h.request).toHaveBeenCalledTimes(2);
+
+    const third = await createUsageAdapter(config, metadata, installationId);
+    const thirdFinal = third.stop({ name: 'reporting_disabled' });
+    expect(h.request).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(5000);
+    await thirdFinal;
+    expect(h.request).toHaveBeenCalledTimes(3);
   });
   it('uses isolated Sentry SDK client and reprojects only error envelopes at the final transport boundary', async () => {
     const h = intercept();

@@ -109,8 +109,8 @@ describe('launch and shortcut preferences', () => {
     expect(JSON.parse(await readFile(environment.file, 'utf8'))).toEqual({
       shortcut: 'Control+Shift+R',
       launchAtLogin: true,
-      usageReporting: false,
-      errorReporting: false,
+      usageReporting: true,
+      errorReporting: true,
     });
     environment.registered.clear();
     const restarted = environment.create();
@@ -330,8 +330,8 @@ describe('launch and shortcut preferences', () => {
     expect(JSON.parse(await readFile(environment.file, 'utf8'))).toEqual({
       shortcut: DEFAULT_SHOW_HIDE_SHORTCUT,
       launchAtLogin: false,
-      usageReporting: false,
-      errorReporting: false,
+      usageReporting: true,
+      errorReporting: true,
     });
     environment.registered.clear();
     const restarted = environment.create();
@@ -352,8 +352,8 @@ describe('launch and shortcut preferences', () => {
     expect(JSON.parse(await readFile(environment.file, 'utf8'))).toEqual({
       shortcut: DEFAULT_SHOW_HIDE_SHORTCUT,
       launchAtLogin: true,
-      usageReporting: false,
-      errorReporting: false,
+      usageReporting: true,
+      errorReporting: true,
     });
     expect((await controller.change({ launchAtLogin: false })).error).toContain(
       'could not be read'
@@ -379,19 +379,19 @@ describe('launch and shortcut preferences', () => {
     expect(JSON.parse(await readFile(environment.file, 'utf8'))).toEqual({
       shortcut: 'Control+R',
       launchAtLogin: true,
-      usageReporting: false,
-      errorReporting: false,
+      usageReporting: true,
+      errorReporting: true,
     });
   });
 
-  it('persists independent default-off consent and withdrawal across restart', async () => {
+  it('defaults reporting on and persists independent withdrawal across restart', async () => {
     const environment = setup();
     const controller = environment.create();
     await controller.initialize();
-    expect(controller.getState()).toMatchObject({ usageReporting: false, errorReporting: false });
+    expect(controller.getState()).toMatchObject({ usageReporting: true, errorReporting: true });
+    await controller.change({ usageReporting: false });
+    expect(controller.getState().errorReporting).toBe(true);
     await controller.change({ usageReporting: true });
-    expect(controller.getState().errorReporting).toBe(false);
-    await controller.change({ errorReporting: true });
     environment.registered.clear();
     const restarted = environment.create();
     await restarted.initialize();
@@ -399,6 +399,39 @@ describe('launch and shortcut preferences', () => {
     await restarted.change({ usageReporting: false });
     await restarted.change({ errorReporting: false });
     expect(JSON.parse(await readFile(environment.file, 'utf8'))).toMatchObject({
+      usageReporting: false,
+      errorReporting: false,
+    });
+  });
+  it('defaults missing privacy fields on but fails closed for malformed preference data', async () => {
+    const environment = setup();
+    const controller = environment.create();
+    await controller.initialize();
+    expect(controller.getState()).toMatchObject({ usageReporting: true, errorReporting: true });
+
+    await writeFile(environment.file, JSON.stringify({ usageReporting: false }), 'utf8');
+    environment.registered.clear();
+    const missingField = environment.create();
+    await missingField.initialize();
+    expect(missingField.getState()).toMatchObject({ usageReporting: false, errorReporting: true });
+
+    for (const invalid of ['{', '[]']) {
+      await writeFile(environment.file, invalid, 'utf8');
+      environment.registered.clear();
+      const malformed = environment.create();
+      await malformed.initialize();
+      expect(malformed.getState().usageReporting).toBe(false);
+      expect(malformed.getState().errorReporting).toBe(false);
+    }
+    await writeFile(
+      environment.file,
+      JSON.stringify({ usageReporting: 'yes', errorReporting: false }),
+      'utf8'
+    );
+    environment.registered.clear();
+    const invalidPrivacy = environment.create();
+    await invalidPrivacy.initialize();
+    expect(invalidPrivacy.getState()).toMatchObject({
       usageReporting: false,
       errorReporting: false,
     });

@@ -32,13 +32,16 @@ function setup(available: boolean) {
   render(<Preferences onClose={vi.fn()} />);
   return changePreference;
 }
-describe('optional reporting settings', () => {
-  it('offers separate default-off choices with enabled and withdrawn status', async () => {
+describe('reporting settings', () => {
+  it('offers separate reporting choices with enabled and withdrawn status', async () => {
     const change = setup(true);
     const usage = await screen.findByRole('checkbox', { name: 'Share basic usage statistics' });
     const errors = screen.getByRole('checkbox', { name: 'Share JavaScript error reports' });
     expect(usage).not.toBeChecked();
     expect(errors).not.toBeChecked();
+    expect(
+      screen.getByText('Share app version, OS and TV-family usage. On by default; can turn off.')
+    ).toBeVisible();
     fireEvent.click(usage);
     await screen.findByText('Usage reporting enabled (best effort).');
     expect(errors).not.toBeChecked();

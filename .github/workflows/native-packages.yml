@@ -48,7 +48,7 @@ jobs:
         env:
           # CI packages are unsigned validation artifacts, not a signed release.
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          GTV_APTABASE_APP_KEY: ''
+          GTV_POSTHOG_PROJECT_KEY: ''
           GTV_SENTRY_DSN: ''
       - name: Install and boot NSIS app (returning profile)
         if: runner.os == 'Windows'

@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 
 // Public ingestion configuration only. Never read or serialize SENTRY_AUTH_TOKEN.
 const config = {
-  aptabaseAppKey: process.env.GTV_APTABASE_APP_KEY ?? '',
+  posthogProjectKey: process.env.GTV_POSTHOG_PROJECT_KEY ?? '',
   sentryDsn: process.env.GTV_SENTRY_DSN ?? '',
   releaseChannel: ['stable', 'beta'].includes(process.env.GTV_RELEASE_CHANNEL)
     ? process.env.GTV_RELEASE_CHANNEL

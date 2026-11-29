@@ -40,12 +40,12 @@ for (const height of [720, 480]) {
     ] as const) {
       const control = h.page.getByRole('checkbox', { name, exact: true });
       await wheelTo(content, control);
-      await expect(control).not.toBeChecked();
-      await control.click();
-      await expect.poll(async () => (await h.api('getPreferences'))[key]).toBe(true);
-      await expect(control).toBeEnabled();
+      await expect(control).toBeChecked();
       await control.click();
       await expect.poll(async () => (await h.api('getPreferences'))[key]).toBe(false);
+      await expect(control).toBeEnabled();
+      await control.click();
+      await expect.poll(async () => (await h.api('getPreferences'))[key]).toBe(true);
     }
     const policy = h.page.getByRole('link', { name: 'Privacy policy', exact: true });
     await wheelTo(content, policy);

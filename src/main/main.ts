@@ -42,7 +42,7 @@ import {
 } from './integrationEnvironment';
 import { getLoggerPath, logError, logInfo } from './logger';
 import { commandMetricsStore } from './metrics';
-import { TelemetryController, type UsageEvent, type UsageSuppression } from './telemetry';
+import { parseUsageSuppression, TelemetryController, type UsageEvent } from './telemetry';
 import {
   createErrorAdapter,
   createUsageAdapter,
@@ -71,7 +71,7 @@ const adapter = new TvAdapter([
 ]);
 const appName = 'GTV Remote';
 const reportingAvailability = {
-  usage: !integrationEnvironment && Boolean(usageEndpoint(telemetryBuildConfig.aptabaseAppKey)),
+  usage: !integrationEnvironment && Boolean(usageEndpoint(telemetryBuildConfig.posthogProjectKey)),
   errors: !integrationEnvironment && Boolean(sentryEndpoint(telemetryBuildConfig.sentryDsn)),
 };
 const reportingMetadata = {
@@ -91,7 +91,8 @@ const usageStatePath = path.join(app.getPath('userData'), 'telemetry-usage.json'
 let usageWrite: Promise<void> = Promise.resolve();
 const telemetry = new TelemetryController({
   usage: reportingAvailability.usage
-    ? () => createUsageAdapter(telemetryBuildConfig, reportingMetadata)
+    ? (installationId) =>
+        createUsageAdapter(telemetryBuildConfig, reportingMetadata, installationId)
     : undefined,
   errors: reportingAvailability.errors
     ? () => createErrorAdapter(telemetryBuildConfig, reportingMetadata)
@@ -100,21 +101,7 @@ const telemetry = new TelemetryController({
     try {
       const text = await fs.promises.readFile(usageStatePath, 'utf8');
       if (text.length > 1024) return null;
-      const value = JSON.parse(text) as Partial<UsageSuppression>;
-      if (
-        typeof value.first !== 'boolean' ||
-        typeof value.day !== 'string' ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(value.day) ||
-        !Array.isArray(value.families)
-      )
-        return null;
-      return {
-        first: value.first,
-        day: value.day,
-        families: value.families
-          .filter((item) => ['activity', 'google_tv', 'apple_tv', 'fire_tv'].includes(item))
-          .slice(0, 4),
-      };
+      return parseUsageSuppression(JSON.parse(text));
     } catch {
       return null;
     }

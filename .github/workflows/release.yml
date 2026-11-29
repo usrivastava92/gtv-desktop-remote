@@ -77,7 +77,7 @@ jobs:
     # leak to unapproved runs.
     environment: production
     env:
-      GTV_APTABASE_APP_KEY: ${{ vars.GTV_APTABASE_APP_KEY }}
+      GTV_POSTHOG_PROJECT_KEY: ${{ vars.GTV_POSTHOG_PROJECT_KEY }}
       GTV_SENTRY_DSN: ${{ vars.GTV_SENTRY_DSN }}
       GTV_RELEASE_CHANNEL: stable
     outputs:
@@ -182,7 +182,7 @@ jobs:
     if: needs.build-macos.outputs.will-release == 'true'
     environment: production
     env:
-      GTV_APTABASE_APP_KEY: ${{ vars.GTV_APTABASE_APP_KEY }}
+      GTV_POSTHOG_PROJECT_KEY: ${{ vars.GTV_POSTHOG_PROJECT_KEY }}
       GTV_SENTRY_DSN: ${{ vars.GTV_SENTRY_DSN }}
       GTV_RELEASE_CHANNEL: beta
     strategy:

@@ -264,8 +264,8 @@ test('PREF-REPORTING-CONSENT: independent UI opt-in, unavailable status, persist
     name: 'Share JavaScript error reports',
     exact: true,
   });
-  await expect(usage).not.toBeChecked();
-  await expect(errors).not.toBeChecked();
+  await expect(usage).toBeChecked();
+  await expect(errors).toBeChecked();
   await expect(h.page.getByText('Usage reporting is not configured.')).toBeVisible();
   await expect(h.page.getByText('Error reporting is not configured.')).toBeVisible();
   const originalUrl = h.page.url();
@@ -315,9 +315,18 @@ test('PREF-REPORTING-CONSENT: independent UI opt-in, unavailable status, persist
     });
   }
   await usage.click();
+  await expect(usage).not.toBeChecked();
+  await expect.poll(async () => (await h.api('getPreferences')).usageReporting).toBe(false);
+  await expect(errors).toBeChecked();
+  await errors.click();
+  await expect(errors).not.toBeChecked();
+  await expect.poll(async () => (await h.api('getPreferences')).errorReporting).toBe(false);
+  expect(
+    JSON.parse(await readFile(path.join(h.profile, 'preferences.json'), 'utf8'))
+  ).toMatchObject({ usageReporting: false, errorReporting: false });
+  await usage.click();
   await expect(usage).toBeChecked();
   await expect.poll(async () => (await h.api('getPreferences')).usageReporting).toBe(true);
-  await expect(errors).not.toBeChecked();
   await errors.click();
   await expect(errors).toBeChecked();
   await expect.poll(async () => (await h.api('getPreferences')).errorReporting).toBe(true);

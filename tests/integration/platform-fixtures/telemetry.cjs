@@ -30,7 +30,7 @@ https.request = (url, options, onResponse) => {
   assert(
     [
       'https://o1.ingest.sentry.io/api/123/envelope/',
-      'https://eu.aptabase.com/api/v0/event',
+      'https://eu.i.posthog.com/i/v1/analytics/events',
     ].includes(url)
   );
   assert.equal(options.agent, false);
@@ -76,7 +76,7 @@ app.whenReady().then(async () => {
     );
     const { sanitizeError } = require(path.join(repository, 'dist-electron/shared/telemetry.js'));
     const config = {
-      aptabaseAppKey: 'A-EU-public123',
+      posthogProjectKey: 'phc_public123',
       sentryDsn: 'https://public@o1.ingest.sentry.io/123',
       releaseChannel: 'unknown',
     };
@@ -116,24 +116,37 @@ app.whenReady().then(async () => {
     await errors.stop();
     errors.send(sanitizeError(error, 'main'));
     assert.equal(requests.length, 1, 'withdrawn SDK adapter must not dispatch');
-    usage = await createUsageAdapter(config, metadata);
+    const installationId = 'fixture-installation-id';
+    usage = await createUsageAdapter(config, metadata, installationId);
     await usage.send({ name: 'provider_used_day', family: 'google_tv' });
     assert.equal(requests.length, 2);
+    assert.equal(requests[1].url, 'https://eu.i.posthog.com/i/v1/analytics/events');
+    const headers = requests[1].options.headers;
+    assert.equal(headers.Authorization, `Bearer ${config.posthogProjectKey}`);
+    assert.equal(headers['Content-Type'], 'application/json');
+    assert.equal(headers['User-Agent'], 'gtv-desktop-remote');
+    assert.equal(headers['PostHog-Sdk-Info'], 'gtv-direct/1');
     const activity = JSON.parse(requests[1].body);
-    assert.equal(activity.eventName, 'provider_used_day');
-    assert.equal(activity.props.family, 'google_tv');
-    assert.deepEqual(Object.keys(activity.systemProps).sort(), [
-      'appVersion',
-      'isDebug',
-      'osName',
-      'sdkVersion',
+    assert.equal(activity.batch.length, 1);
+    assert.equal(activity.batch[0].event, 'provider_used_day');
+    assert.equal(activity.batch[0].distinct_id, installationId);
+    assert.deepEqual(activity.batch[0].options, { process_person_profile: false });
+    assert.equal(activity.batch[0].properties.family, 'google_tv');
+    assert.equal(activity.batch[0].properties.$geoip_disable, true);
+    assert.deepEqual(Object.keys(activity.batch[0].properties).sort(), [
+      '$geoip_disable',
+      'app_version',
+      'channel',
+      'family',
+      'os',
+      'schema',
     ]);
     usage.stop();
     await usage.send({ name: 'activity_day' });
     assert.equal(requests.length, 2);
     assert.equal(unexpectedNetwork, 0);
     console.log(
-      'Telemetry fixture: real Sentry SDK envelope, minimal Aptabase payload, withdrawal and zero live networking passed'
+      'Telemetry fixture: real Sentry SDK envelope, PostHog EU batch payload, withdrawal and zero live networking passed'
     );
   } catch (error) {
     console.error(`::error::Telemetry SDK fixture failed: ${error.message}`);

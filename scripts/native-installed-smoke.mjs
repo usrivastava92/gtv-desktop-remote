@@ -113,8 +113,8 @@ try {
     .toBe(true);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const preferences = await page.evaluate(() => globalThis.gtvRemote.getPreferences());
-  assert.equal(preferences.usageReporting, false);
-  assert.equal(preferences.errorReporting, false);
+  assert.equal(preferences.usageReporting, true);
+  assert.equal(preferences.errorReporting, true);
   assert.equal(preferences.usageReportingAvailable, false);
   assert.equal(preferences.errorReportingAvailable, false);
   assert.equal(preferences.launchAtLoginSupported, false);
@@ -122,14 +122,14 @@ try {
     const control = page.getByRole('checkbox', { name, exact: true });
     await control.scrollIntoViewIfNeeded();
     await expect(control).toBeVisible();
-    await expect(control).not.toBeChecked();
+    await expect(control).toBeChecked();
   }
   const policy = page.getByRole('link', { name: 'Privacy policy', exact: true });
   await policy.scrollIntoViewIfNeeded();
   await expect(policy).toBeInViewport();
   assert.match(await policy.getAttribute('href'), /^https:\/\//);
   console.log(
-    `Installed ${process.platform} returning-profile boot: window/minimize/restore, native window policy and launcher entry, settings, encrypted storage, reporting default-off; interactive OS-shell, microphone and physical-TV acceptance remain separate`
+    `Installed ${process.platform} returning-profile boot: window/minimize/restore, native window policy and launcher entry, settings, encrypted storage, reporting defaults on but unavailable; interactive OS-shell, microphone and physical-TV acceptance remain separate`
   );
 } finally {
   await app?.close();

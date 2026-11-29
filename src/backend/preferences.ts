@@ -87,9 +87,12 @@ export class PreferencesController {
     try {
       if (await this.fs.exists(this.storePath)) {
         const data: unknown = JSON.parse(await this.fs.readFile(this.storePath, 'utf8'));
-        if (data && typeof data === 'object') {
-          this.state.usageReporting = 'usageReporting' in data && data.usageReporting === true;
-          this.state.errorReporting = 'errorReporting' in data && data.errorReporting === true;
+        if (data && typeof data === 'object' && !Array.isArray(data)) {
+          this.state.usageReporting = !('usageReporting' in data) || data.usageReporting === true;
+          this.state.errorReporting = !('errorReporting' in data) || data.errorReporting === true;
+        } else {
+          this.state.usageReporting = false;
+          this.state.errorReporting = false;
         }
         if (
           data &&
@@ -99,6 +102,9 @@ export class PreferencesController {
         ) {
           this.state.shortcut = normalizeShortcut(data.shortcut);
         }
+      } else {
+        this.state.usageReporting = true;
+        this.state.errorReporting = true;
       }
     } catch {
       this.state.usageReporting = false;

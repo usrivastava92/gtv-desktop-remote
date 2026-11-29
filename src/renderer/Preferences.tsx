@@ -152,7 +152,7 @@ export function Preferences({ onClose, children }: { onClose: () => void; childr
             </section>
             <section className="ui-settings-group" aria-labelledby="privacy-heading">
               <h3 id="privacy-heading" className="ui-settings-section-label">
-                Optional reporting
+                Reporting
               </h3>
               <div className="ui-settings-card">
                 <label className="ui-settings-toggle">
@@ -166,7 +166,9 @@ export function Preferences({ onClose, children }: { onClose: () => void; childr
                     }}
                   />
                 </label>
-                <p className="ui-settings-copy">Share app version, OS and TV-family usage.</p>
+                <p className="ui-settings-copy">
+                  Share app version, OS and TV-family usage. On by default; can turn off.
+                </p>
                 <p role="status" className="ui-settings-copy">
                   {!preferences.usageReportingAvailable
                     ? 'Usage reporting is not configured.'
@@ -196,7 +198,7 @@ export function Preferences({ onClose, children }: { onClose: () => void; childr
                       : 'Error reporting off.'}
                 </p>
                 <p className="ui-settings-copy">
-                  Optional and off by default.{' '}
+                  On by default; can turn off.{' '}
                   <a
                     href={REPORTING_PRIVACY_POLICY_URL}
                     target="_blank"

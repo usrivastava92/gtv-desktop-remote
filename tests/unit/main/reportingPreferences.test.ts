@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { IFileSystem } from '../../../src/backend/core/fileSystem';
 import { PreferencesController } from '../../../src/backend/preferences';
+import type { UsageSuppression } from '../../../src/main/telemetry';
 import { TelemetryController } from '../../../src/main/telemetry';
 
 async function settle() {
@@ -53,13 +54,17 @@ function setup() {
   };
   const usage = { send: vi.fn(), stop: vi.fn() };
   const errors = { send: vi.fn(), stop: vi.fn() };
-  const usageFactory = vi.fn(() => Promise.resolve(usage));
+  let savedUsage: UsageSuppression | null = null;
+  const usageFactory = vi.fn((_installationId: string) => Promise.resolve(usage));
   const errorFactory = vi.fn(() => Promise.resolve(errors));
   const telemetry = new TelemetryController({
     usage: usageFactory,
     errors: errorFactory,
-    loadUsage: () => Promise.resolve(null),
-    saveUsage: () => Promise.resolve(),
+    loadUsage: () => Promise.resolve(savedUsage),
+    saveUsage: (state) => {
+      savedUsage = state;
+      return Promise.resolve();
+    },
   });
   const notifications = vi.fn((): void => {
     telemetry.configure(preferences.getState());
@@ -125,8 +130,49 @@ describe('fail-closed reporting withdrawal', () => {
       h.telemetry.shutdown();
     }
   );
+  it('withdraws during deferred usage initialization without replay and reuses the persisted identity', async () => {
+    const h = setup();
+    h.files.set(
+      '/profile/preferences.json',
+      JSON.stringify({ usageReporting: false, errorReporting: false })
+    );
+    await h.preferences.initialize();
+    h.telemetry.activity('google_tv');
+
+    let resolve!: (adapter: typeof h.usage) => void;
+    const pending = new Promise<typeof h.usage>((done) => {
+      resolve = done;
+    });
+    h.usageFactory.mockReturnValueOnce(pending);
+    await h.preferences.change({ usageReporting: true });
+    await settle();
+    const firstId = h.usageFactory.mock.calls[0]?.[0];
+    expect(firstId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+    );
+
+    await h.preferences.change({ usageReporting: false });
+    const notificationCount = h.notifications.mock.calls.length;
+    const stale = { send: vi.fn(), stop: vi.fn() };
+    resolve(stale);
+    await settle();
+    expect(stale.stop).toHaveBeenCalledOnce();
+    expect(stale.send).not.toHaveBeenCalled();
+    expect(h.notifications).toHaveBeenCalledTimes(notificationCount);
+    expect(h.usage.send).not.toHaveBeenCalled();
+
+    await h.preferences.change({ usageReporting: true });
+    await settle();
+    expect(h.usageFactory).toHaveBeenCalledTimes(2);
+    expect(h.usageFactory.mock.calls[1]?.[0]).toBe(firstId);
+    h.telemetry.shutdown();
+  });
   it('does not enable before successful persistence or resurrect a pending enable after withdrawal', async () => {
     const h = setup();
+    h.files.set(
+      '/profile/preferences.json',
+      JSON.stringify({ usageReporting: false, errorReporting: true })
+    );
     await h.preferences.initialize();
     await h.preferences.change({ errorReporting: true });
     await settle();

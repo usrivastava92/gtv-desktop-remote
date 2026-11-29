@@ -1,25 +1,53 @@
+import { randomUUID } from 'node:crypto';
+
 import type { AppPreferences } from '../shared/preferences';
 import { sanitizeError, validateSafeError, type SafeError } from '../shared/telemetry';
 
 export interface UsageEvent {
-  name: 'first_consented_activation' | 'activity_day' | 'provider_used_day';
+  name: 'first_activation' | 'activity_day' | 'provider_used_day' | 'reporting_disabled';
   family?: 'google_tv' | 'apple_tv' | 'fire_tv';
 }
 export interface ReportingAdapter<T> {
   send(event: T): void | Promise<void>;
-  stop(): void | Promise<void>;
+  stop(finalEvent?: T): void | Promise<void>;
 }
 export interface UsageSuppression {
   first: boolean;
   day: string;
   families: string[];
+  installationId?: string;
 }
 export interface TelemetryOptions {
-  usage?: () => Promise<ReportingAdapter<UsageEvent>>;
+  usage?: (installationId: string) => Promise<ReportingAdapter<UsageEvent>>;
   errors?: () => Promise<ReportingAdapter<SafeError>>;
   loadUsage: () => Promise<UsageSuppression | null>;
   saveUsage: (state: UsageSuppression) => Promise<void>;
   now?: () => number;
+}
+/** Accept the old ledger without resetting its first/day/provider suppression. */
+export function parseUsageSuppression(input: unknown): UsageSuppression | null {
+  if (!input || typeof input !== 'object') return null;
+  const value = input as Partial<UsageSuppression>;
+  if (
+    typeof value.first !== 'boolean' ||
+    typeof value.day !== 'string' ||
+    (value.day !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(value.day)) ||
+    !Array.isArray(value.families)
+  )
+    return null;
+  return {
+    first: value.first,
+    day: value.day,
+    families: value.families
+      .filter((item) => ['activity', 'google_tv', 'apple_tv', 'fire_tv'].includes(item))
+      .slice(0, 4),
+    ...(typeof value.installationId === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value.installationId
+    )
+      ? { installationId: value.installationId }
+      : {}),
+  };
 }
 // Zero pre-init backlog, one pending initialization per stream, 10 errors/minute, no retries.
 export class TelemetryController {
@@ -46,9 +74,10 @@ export class TelemetryController {
         this.usageConsent = preferences.usageReporting;
         this.usageGeneration++;
         if (!this.usageConsent) {
-          this.stop(this.usage);
+          const adapter = this.usage;
           this.usage = null;
           this.suppression = null;
+          this.stop(adapter, { name: 'reporting_disabled' });
         }
       }
       if (preferences.errorReporting !== this.errorConsent) {
@@ -73,14 +102,23 @@ export class TelemetryController {
     const generation = this.usageGeneration;
     void Promise.resolve()
       .then(async () => {
-        const state = await this.options.loadUsage();
+        const state = (await this.options.loadUsage()) ?? { first: false, day: '', families: [] };
         if (!this.usageConsent || generation !== this.usageGeneration) return;
-        const adapter = await create();
+        if (!state.installationId) {
+          // A new identity must not inherit another installation's suppression ledger.
+          state.first = false;
+          state.day = '';
+          state.families = [];
+          state.installationId = randomUUID();
+          await this.options.saveUsage({ ...state, families: [...state.families] });
+          if (generation !== this.usageGeneration) return;
+        }
+        const adapter = await create(state.installationId);
         if (generation !== this.usageGeneration) {
           this.stop(adapter);
           return;
         }
-        this.suppression = state ?? { first: false, day: '', families: [] };
+        this.suppression = state;
         this.usageDay = Number.NaN;
         this.usage = adapter;
         this.activity();
@@ -137,7 +175,7 @@ export class TelemetryController {
       const events: UsageEvent[] = [];
       if (!state.first) {
         state.first = true;
-        events.push({ name: 'first_consented_activation' });
+        events.push({ name: 'first_activation' });
       }
       if (!state.families.includes('activity')) {
         state.families.push('activity');
@@ -158,9 +196,13 @@ export class TelemetryController {
       this.usageWrites++;
       void Promise.resolve()
         .then(() => this.options.saveUsage(snapshot))
-        .then(() => {
-          if (!this.usageConsent || generation !== this.usageGeneration || !this.usage) return;
-          for (const event of events) this.send(this.usage, event);
+        .then(async () => {
+          // A small bounded burst, not a queue: await each request so startup never
+          // deterministically loses an event to the transport's two-request cap.
+          for (const event of events) {
+            if (!this.usageConsent || generation !== this.usageGeneration || !this.usage) return;
+            await this.usage.send(event);
+          }
         })
         .catch(() => {
           /* Failed suppression writes intentionally lose events. */
@@ -194,7 +236,18 @@ export class TelemetryController {
     }
   }
   shutdown(): void {
-    this.configure({ usageReporting: false, errorReporting: false });
+    // A normal quit is not an explicit Settings opt-out.
+    this.usageConsent = false;
+    this.errorConsent = false;
+    this.usageGeneration++;
+    this.errorGeneration++;
+    const usage = this.usage;
+    const errors = this.errors;
+    this.usage = null;
+    this.errors = null;
+    this.suppression = null;
+    this.stop(usage);
+    this.stop(errors);
   }
   private send<T>(adapter: ReportingAdapter<T>, event: T): void {
     try {
@@ -205,10 +258,10 @@ export class TelemetryController {
       /* Sync SDK throw. */
     }
   }
-  private stop<T>(adapter: ReportingAdapter<T> | null): void {
+  private stop<T>(adapter: ReportingAdapter<T> | null, finalEvent?: T): void {
     try {
       if (adapter)
-        void Promise.resolve(adapter.stop()).catch(() => {
+        void Promise.resolve(adapter.stop(finalEvent)).catch(() => {
           /* Shutdown failure cannot escape. */
         });
     } catch {

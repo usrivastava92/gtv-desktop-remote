@@ -1,4 +1,4 @@
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { ClientRequest } from 'node:http';
 import https from 'node:https';
 
@@ -9,7 +9,7 @@ import { validateSafeError, type SafeError } from '../shared/telemetry';
 import type { ReportingAdapter, UsageEvent } from './telemetry';
 
 export interface PublicReportingConfig {
-  aptabaseAppKey: string;
+  posthogProjectKey: string;
   sentryDsn: string;
   releaseChannel: string;
 }
@@ -18,9 +18,7 @@ export interface ReportingMetadata {
   os: 'macOS' | 'Windows' | 'Linux' | 'unknown';
 }
 export function usageEndpoint(key: string): string | null {
-  const match = /^A-(EU|US)-[A-Za-z0-9]+$/.exec(key);
-  const region = match?.[1];
-  return region ? `https://${region.toLowerCase()}.aptabase.com/api/v0/event` : null;
+  return /^phc_[A-Za-z0-9_-]+$/.test(key) ? 'https://eu.i.posthog.com/i/v1/analytics/events' : null;
 }
 export function sentryEndpoint(dsn: string): { url: string; key: string } | null {
   try {
@@ -89,61 +87,94 @@ export function usagePayload(
   event: UsageEvent,
   metadata: ReportingMetadata,
   channel: string,
-  sessionId: string
+  installationId: string
 ): object | null {
-  if (!['first_consented_activation', 'activity_day', 'provider_used_day'].includes(event.name))
+  if (
+    !['first_activation', 'activity_day', 'provider_used_day', 'reporting_disabled'].includes(
+      event.name
+    )
+  )
     return null;
   if (
     event.name === 'provider_used_day' &&
     !['google_tv', 'apple_tv', 'fire_tv'].includes(event.family ?? '')
   )
     return null;
+  const timestamp = new Date().toISOString();
   return {
-    timestamp: new Date().toISOString(),
-    sessionId,
-    eventName: event.name,
-    // Deliberately direct protocol: unlike SDK 0.3.1, no automatic locale/exact OS/Chromium enrichment.
-    systemProps: {
-      isDebug: false,
-      osName: metadata.os,
-      appVersion: metadata.version,
-      sdkVersion: 'gtv-direct@1',
-    },
-    props: {
-      schema: 1,
-      channel: ['stable', 'beta'].includes(channel) ? channel : 'unknown',
-      ...(event.name === 'provider_used_day' ? { family: event.family } : {}),
-    },
+    created_at: timestamp,
+    batch: [
+      {
+        event: event.name,
+        uuid: randomUUID(),
+        distinct_id: installationId,
+        timestamp,
+        options: { process_person_profile: false },
+        properties: {
+          schema: 1,
+          channel: ['stable', 'beta'].includes(channel) ? channel : 'unknown',
+          app_version: metadata.version,
+          os: metadata.os,
+          // The project must ALSO discard IP data; this skips location enrichment.
+          $geoip_disable: true,
+          ...(event.name === 'provider_used_day' ? { family: event.family } : {}),
+        },
+      },
+    ],
   };
 }
+let finalUsageNotificationPending = false;
+
 export function createUsageAdapter(
   config: PublicReportingConfig,
-  metadata: ReportingMetadata
+  metadata: ReportingMetadata,
+  installationId: string
 ): Promise<ReportingAdapter<UsageEvent>> {
-  const endpoint = usageEndpoint(config.aptabaseAppKey);
+  const endpoint = usageEndpoint(config.posthogProjectKey);
   if (!endpoint) return Promise.reject(new Error('Usage reporting not configured'));
   const transport = new MemoryTransport();
-  // Ephemeral SDK-protocol session, never stored or reused after withdrawal/restart.
-  let sessionId = '';
-  let sessionDay = '';
+  let stopped = false;
+  const post = (target: MemoryTransport, event: UsageEvent) => {
+    const payload = usagePayload(event, metadata, config.releaseChannel, installationId);
+    return payload
+      ? target.post(
+          endpoint,
+          {
+            Authorization: `Bearer ${config.posthogProjectKey}`,
+            'Content-Type': 'application/json',
+            'User-Agent': 'gtv-desktop-remote',
+            'PostHog-Sdk-Info': 'gtv-direct/1',
+            'PostHog-Request-Id': randomUUID(),
+            'PostHog-Attempt': '1',
+            'PostHog-Request-Timestamp': new Date().toISOString(),
+          },
+          JSON.stringify(payload)
+        )
+      : undefined;
+  };
   return Promise.resolve({
     send(event: UsageEvent) {
-      const day = new Date().toISOString().slice(0, 10);
-      if (day !== sessionDay) {
-        sessionDay = day;
-        sessionId = `${Math.floor(Date.now() / 1000).toString()}${randomInt(100000000).toString().padStart(8, '0')}`;
-      }
-      const payload = usagePayload(event, metadata, config.releaseChannel, sessionId);
-      return payload
-        ? transport.post(
-            endpoint,
-            { 'Content-Type': 'application/json', 'App-Key': config.aptabaseAppKey },
-            JSON.stringify(payload)
-          )
-        : undefined;
+      if (!stopped) return post(transport, event);
     },
-    stop() {
+    stop(finalEvent?: UsageEvent) {
+      if (stopped) return;
+      stopped = true;
       transport.stop();
+      // Exactly one best-effort final send, isolated from ordinary transport stop.
+      // No saved payload, retry, or later upload; the same five-second bound applies.
+      if (finalEvent?.name === 'reporting_disabled' && !finalUsageNotificationPending) {
+        finalUsageNotificationPending = true;
+        const finalTransport = new MemoryTransport();
+        try {
+          return Promise.resolve(post(finalTransport, finalEvent)).finally(() => {
+            finalTransport.stop();
+            finalUsageNotificationPending = false;
+          });
+        } catch {
+          finalTransport.stop();
+          finalUsageNotificationPending = false;
+        }
+      }
     },
   });
 }
@@ -171,7 +202,7 @@ export async function createErrorAdapter(
 ): Promise<ReportingAdapter<SafeError>> {
   const endpoint = sentryEndpoint(config.sentryDsn);
   if (!endpoint) throw new Error('Error reporting not configured');
-  // Consent requires a deferred import: static loading would activate vendor code before opt-in.
+  // Load vendor code only while error reporting is enabled.
   const sdk = await import('@sentry/electron/main');
   const transport = new MemoryTransport();
   let active = true;

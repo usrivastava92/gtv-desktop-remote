@@ -23,7 +23,7 @@ it('writes only public configuration into compiled output without changing the s
       cwd: root,
       env: {
         ...process.env,
-        GTV_APTABASE_APP_KEY: 'A-EU-public123',
+        GTV_POSTHOG_PROJECT_KEY: 'phc_public123',
         GTV_SENTRY_DSN: 'https://public@o1.ingest.sentry.io/123',
         GTV_RELEASE_CHANNEL: 'beta',
         SENTRY_AUTH_TOKEN: 'PRIVATE_AUTH_TOKEN_CANARY',
@@ -40,7 +40,7 @@ it('writes only public configuration into compiled output without changing the s
     const exports = requireOutput(output) as { telemetryBuildConfig: Record<string, string> };
     expect(Object.keys(exports)).toEqual(['telemetryBuildConfig']);
     expect(exports.telemetryBuildConfig).toEqual({
-      aptabaseAppKey: 'A-EU-public123',
+      posthogProjectKey: 'phc_public123',
       sentryDsn: 'https://public@o1.ingest.sentry.io/123',
       releaseChannel: 'beta',
     });
