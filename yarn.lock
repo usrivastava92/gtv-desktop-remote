@@ -2550,7 +2550,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/node@npm:*, @types/node@npm:^26.0.0":
+"@types/node@npm:*":
   version: 26.6.11
   resolution: "@types/node@npm:26.6.11"
   dependencies:
