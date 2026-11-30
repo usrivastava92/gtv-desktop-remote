@@ -196,7 +196,6 @@ test('WINDOW-LIFECYCLE: native close follows desktop policy and preserves saved 
     await expect.poll(() => appProcess.exitCode).toBe(0);
     await h.launch();
     expect(h.app.process().pid).not.toBe(processId);
-    expect((await h.api('connect', saved[0].id)).status).toBe('connected');
   }
   await expect(h.page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
   expect(new URL(h.page.url()).protocol).toBe('file:');
@@ -205,6 +204,9 @@ test('WINDOW-LIFECYCLE: native close follows desktop policy and preserves saved 
   expect(JSON.parse(await readFile(path.join(h.profile, 'devices.json'), 'utf8')).devices).toEqual(
     saved
   );
+  if (process.platform !== 'darwin') {
+    expect((await h.api('connect', saved[0].id)).status).toBe('connected');
+  }
   await expect(h.page.getByRole('button', { name: 'Select', exact: true })).toBeEnabled();
   await h.page.locator('.ui-dpad-right').click();
   await h.tv.waitFor((state) => state.cursor.x === 3);
