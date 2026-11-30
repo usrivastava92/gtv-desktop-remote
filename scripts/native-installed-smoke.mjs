@@ -28,7 +28,8 @@ try {
   const page = await app.firstWindow();
   await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
   assert.equal(new URL(page.url()).protocol, 'file:');
-  const native = await app.evaluate(({ app, BrowserWindow, safeStorage }) => {
+  const native = await app.evaluate(async ({ app, BrowserWindow, safeStorage }) => {
+    const encryption = await safeStorage.isAsyncEncryptionAvailable();
     const window = BrowserWindow.getAllWindows()[0];
     const handle = window.getNativeWindowHandle();
     return {
@@ -39,7 +40,7 @@ try {
       minimized: window.isMinimized(),
       handle: handle.readBigUInt64LE().toString(),
       backend: process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : null,
-      encryption: safeStorage.isEncryptionAvailable(),
+      encryption,
       integrationConfig: process.env.GTV_INTEGRATION_CONFIG ?? null,
       security: {
         contextIsolation: window.webContents.getLastWebPreferences().contextIsolation,
@@ -91,6 +92,41 @@ try {
     );
     assert.match(result, /native-window-policy/);
   }
+  const credentials = await app.evaluate(async ({ app, safeStorage }) => {
+    const { createHash } = process.getBuiltinModule('crypto');
+    const { readFile } = process.getBuiltinModule('fs/promises');
+    const { createRequire } = process.getBuiltinModule('module');
+    const { join } = process.getBuiltinModule('path');
+    const require = createRequire(join(app.getAppPath(), 'package.json'));
+    const { providerCredentials } = require('./dist-electron/main/device/providerCredentials.js');
+    const deviceId = 'native-installed-smoke';
+    const probe = { clientToken: 'non-secret installed native credential probe' };
+    const file = join(
+      app.getPath('userData'),
+      'provider-credentials',
+      `fire-tv-${createHash('sha256').update(deviceId).digest('hex')}.enc`
+    );
+    try {
+      await providerCredentials.write('fire-tv', deviceId, probe);
+      const encrypted = await readFile(file);
+      const decrypted = JSON.parse((await safeStorage.decryptStringAsync(encrypted)).result);
+      const restored = await providerCredentials.read('fire-tv', deviceId);
+      return {
+        encrypted:
+          !encrypted.includes(Buffer.from(probe.clientToken)) &&
+          !encrypted.includes(Buffer.from(JSON.stringify(probe))),
+        nativeRoundTrip: decrypted.clientToken === probe.clientToken,
+        storedRoundTrip: restored?.clientToken === probe.clientToken,
+      };
+    } finally {
+      await providerCredentials.remove('fire-tv', deviceId);
+    }
+  });
+  assert.deepEqual(credentials, {
+    encrypted: true,
+    nativeRoundTrip: true,
+    storedRoundTrip: true,
+  });
   // Native minimize/restore must preserve a reachable window without a tray fixture.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].minimize());
   await expect

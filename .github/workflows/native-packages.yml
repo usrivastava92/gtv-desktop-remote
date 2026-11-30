@@ -41,6 +41,8 @@ jobs:
           node-version-file: .nvmrc
       - run: corepack enable
       - run: yarn install --immutable
+      - name: Install Electron runtime before parallel portability checks
+        run: node node_modules/electron/install.js
       - name: Deterministic portability and discovery checks
         run: yarn vitest run --config vitest.main.config.ts --coverage tests/unit/main/googleDiscovery.test.ts tests/unit/main/desktopPolicy.test.ts tests/unit/main/manualUpdater.test.ts
       - name: Build native installer without publishing

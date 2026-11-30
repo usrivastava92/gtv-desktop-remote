@@ -16,7 +16,10 @@ This document is for developers working on GTV Desktop Remote locally. It covers
 ```bash
 corepack enable
 yarn install
+node node_modules/electron/install.js
 ```
+
+Installing the Electron binary before parallel tests avoids concurrent first-use downloads.
 
 ## Local Development
 
@@ -330,8 +333,10 @@ To add a platform:
 `platform` omitted in historical records means `google-tv`. Apple/Fire credentials
 are separate encrypted files under `<userData>/provider-credentials`, keyed by
 provider plus saved-device ID. Atomic replacements use owner-only files and
-directories. No plaintext fallback is allowed; keychain unavailability is an
-explicit pairing error. Google retains its existing PEM certificate/private-key
+directories. Persistence awaits Electron's asynchronous `safeStorage` availability,
+encryption and decryption APIs; existing encrypted files remain readable. No plaintext
+fallback is allowed: unavailable/locked storage and Linux `basic_text` are hard
+failures, not successful pairing. Google retains its existing PEM certificate/private-key
 store; those files are not encrypted by `safeStorage`. Historical Google devices,
 their IDs and credentials must survive upgrade without reset or re-pairing.
 `reset:app` and in-app reset remove the new credentials as well.

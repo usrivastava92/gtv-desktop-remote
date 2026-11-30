@@ -16,6 +16,7 @@ import {
   normalizeDraft,
 } from '../../../src/backend/devices/deviceRegistry';
 import { FireTvProvider } from '../../../src/main/device/fireTvProvider';
+import { providerCredentials } from '../../../src/main/device/providerCredentials';
 import type { SavedDevice } from '../../../src/shared/types';
 
 const discovery = vi.hoisted((): { options: DiscoverFireTvOptions } => ({ options: {} }));
@@ -29,7 +30,29 @@ vi.mock('@librecontrol/fire-tv', async (importOriginal) => {
   };
 });
 vi.mock('../../../src/main/metrics', () => ({ commandMetricsStore: {} }));
-vi.mock('../../../src/main/device/providerCredentials', () => ({ providerCredentials: {} }));
+vi.mock('../../../src/main/device/providerCredentials', () => ({
+  providerCredentials: {
+    assertAvailable: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+  },
+}));
+
+it('awaits denied credential storage before starting Fire TV pairing', async () => {
+  const denied = new Error('Secure credential storage is unavailable');
+  vi.spyOn(providerCredentials, 'assertAvailable').mockRejectedValueOnce(denied);
+  const provider = new FireTvProvider();
+  const disconnect = vi.spyOn(provider, 'disconnect').mockResolvedValue(undefined);
+  const device: SavedDevice = {
+    id: 'fire-tv',
+    name: 'Den',
+    host: '127.0.0.1',
+    platform: 'fire-tv',
+    isPaired: false,
+    adbPort: 5555,
+    pairingPort: 6467,
+  };
+  await expect(provider.startPairing(device)).rejects.toBe(denied);
+  expect(disconnect).not.toHaveBeenCalled();
+});
 
 function dnsName(name: string): Buffer {
   return Buffer.concat([

@@ -67,11 +67,13 @@ test('APPLE-SUCCESS: both UI PINs, encrypted identity, authenticated restart, co
     );
     const encrypted = await readFile(file);
     // Inspect only booleans across the Electron boundary: never expose private keys.
-    const stored = await h.app.evaluate(({ app, safeStorage }, encoded) => {
+    const stored = await h.app.evaluate(async ({ app, safeStorage }, encoded) => {
       const { readFileSync } = process.getBuiltinModule('fs');
       const { join } = process.getBuiltinModule('path');
       const encrypted = Buffer.from(encoded, 'base64');
-      const credentials: unknown = JSON.parse(safeStorage.decryptString(encrypted));
+      const credentials: unknown = JSON.parse(
+        (await safeStorage.decryptStringAsync(encrypted)).result
+      );
       if (
         !credentials ||
         typeof credentials !== 'object' ||

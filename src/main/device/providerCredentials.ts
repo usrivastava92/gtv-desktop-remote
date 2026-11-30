@@ -24,9 +24,9 @@ export class ProviderCredentialStore {
     return path.join(this.directory(), `${this.prefix(provider)}${digest}.enc`);
   }
 
-  assertAvailable(): void {
+  async assertAvailable(): Promise<void> {
     if (
-      !safeStorage.isEncryptionAvailable() ||
+      !(await safeStorage.isAsyncEncryptionAvailable()) ||
       (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')
     ) {
       throw new Error(
@@ -53,9 +53,10 @@ export class ProviderCredentialStore {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
         throw new Error('Unable to read saved TV credentials.', { cause: error });
       }
-      this.assertAvailable();
+      await this.assertAvailable();
       try {
-        const parsed: unknown = JSON.parse(safeStorage.decryptString(encrypted));
+        const { result } = await safeStorage.decryptStringAsync(encrypted);
+        const parsed: unknown = JSON.parse(result);
         if (
           !parsed ||
           typeof parsed !== 'object' ||
@@ -65,9 +66,10 @@ export class ProviderCredentialStore {
           throw new Error('Invalid credentials');
         }
         return parsed as Credentials;
-      } catch {
+      } catch (error) {
         throw new Error(
-          'Unable to decrypt saved TV credentials. Restore keychain access or forget and pair the TV again.'
+          'Unable to decrypt saved TV credentials. Restore keychain access or forget and pair the TV again.',
+          { cause: error }
         );
       }
     });
@@ -75,8 +77,8 @@ export class ProviderCredentialStore {
 
   write(provider: string, deviceId: string, credentials: Credentials): Promise<void> {
     return this.exclusive(async () => {
-      this.assertAvailable();
-      const encrypted = safeStorage.encryptString(JSON.stringify(credentials));
+      await this.assertAvailable();
+      const encrypted = await safeStorage.encryptStringAsync(JSON.stringify(credentials));
       const directory = this.directory();
       await fs.mkdir(directory, { recursive: true, mode: 0o700 });
       await fs.chmod(directory, 0o700);

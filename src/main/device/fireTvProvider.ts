@@ -102,7 +102,7 @@ export class FireTvProvider implements TvProvider {
   }
 
   async startPairing(device: SavedDevice): Promise<PairingStep> {
-    providerCredentials.assertAvailable();
+    await providerCredentials.assertAvailable();
     await this.disconnect(device);
     const client = await this.createClient(device);
     try {

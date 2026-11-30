@@ -144,7 +144,8 @@ test('WINDOW-LIFECYCLE: native close follows desktop policy and preserves saved 
   await h.pair();
   const saved = (await h.api('bootstrap')).devices;
   const preferences = await h.api('getPreferences');
-  const processId = h.app.process().pid;
+  const appProcess = h.app.process();
+  const processId = appProcess.pid;
   const context = h.page.context();
   const windowId = await h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].id);
   await h.trayAction('hide-remote');
@@ -168,7 +169,7 @@ test('WINDOW-LIFECYCLE: native close follows desktop policy and preserves saved 
     expect(await h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(
       0
     );
-    expect(h.app.process().exitCode).toBeNull();
+    expect(appProcess.exitCode).toBeNull();
     expect(
       await h.app.evaluate(
         ({ globalShortcut }, shortcut) => globalShortcut.isRegistered(shortcut),
@@ -192,7 +193,7 @@ test('WINDOW-LIFECYCLE: native close follows desktop policy and preserves saved 
         if (!(error instanceof Error) || !/closed/i.test(error.message)) throw error;
       });
     await closed;
-    expect(h.app.process().exitCode).toBe(0);
+    await expect.poll(() => appProcess.exitCode).toBe(0);
     await h.launch();
     expect(h.app.process().pid).not.toBe(processId);
     expect((await h.api('connect', saved[0].id)).status).toBe('connected');

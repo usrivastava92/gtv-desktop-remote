@@ -90,6 +90,8 @@ jobs:
           cache: yarn
       - run: corepack enable
       - run: yarn install --immutable
+      - name: Install Electron runtime before parallel unit tests
+        run: node node_modules/electron/install.js
       - name: Backend unit tests
         run: yarn test
       - name: Upload coverage report

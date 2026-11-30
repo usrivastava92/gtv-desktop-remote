@@ -9,20 +9,23 @@ const { app, safeStorage } = require('electron');
 const profile = mkdtempSync(path.join(tmpdir(), 'gtv-safe-storage-prerequisite-'));
 app.setPath('userData', profile);
 
-app.whenReady().then(() => {
-  const backend = safeStorage.getSelectedStorageBackend();
-  const available = safeStorage.isEncryptionAvailable();
-  console.log(`Linux safeStorage prerequisite: backend=${backend}, available=${available}`);
+app.whenReady().then(async () => {
   let exitCode = 0;
   try {
+    const available = await safeStorage.isAsyncEncryptionAvailable();
+    const backend = safeStorage.getSelectedStorageBackend();
+    console.log(`Linux safeStorage prerequisite: backend=${backend}, available=${available}`);
     if (backend !== 'gnome_libsecret' || !available) {
       throw new Error(
         'Expected an unlocked gnome_libsecret backend; plaintext fallback is forbidden'
       );
     }
     const probe = 'non-secret CI encryption prerequisite';
-    const encrypted = safeStorage.encryptString(probe);
-    if (encrypted.includes(Buffer.from(probe)) || safeStorage.decryptString(encrypted) !== probe) {
+    const encrypted = await safeStorage.encryptStringAsync(probe);
+    if (
+      encrypted.includes(Buffer.from(probe)) ||
+      (await safeStorage.decryptStringAsync(encrypted)).result !== probe
+    ) {
       throw new Error('Native safeStorage encryption/decryption did not round-trip');
     }
     console.log('Linux safeStorage prerequisite: native encrypted round-trip passed');

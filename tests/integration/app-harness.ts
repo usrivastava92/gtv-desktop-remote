@@ -159,19 +159,19 @@ export class AppHarness {
     this.appProcess = this.app.process();
     this.page = await this.app.firstWindow();
     if (process.platform === 'linux') {
-      const storage = await this.app.evaluate(({ safeStorage }) => {
+      const storage = await this.app.evaluate(async ({ safeStorage }) => {
+        const available = await safeStorage.isAsyncEncryptionAvailable();
         const backend = safeStorage.getSelectedStorageBackend();
-        const available = safeStorage.isEncryptionAvailable();
         if (backend !== 'gnome_libsecret' || !available)
           return { backend, available, roundTrip: false };
         const probe = 'non-secret integration storage probe';
-        const encrypted = safeStorage.encryptString(probe);
+        const encrypted = await safeStorage.encryptStringAsync(probe);
         return {
           backend,
           available,
           roundTrip:
             !encrypted.includes(Buffer.from(probe)) &&
-            safeStorage.decryptString(encrypted) === probe,
+            (await safeStorage.decryptStringAsync(encrypted)).result === probe,
         };
       });
       expect(
