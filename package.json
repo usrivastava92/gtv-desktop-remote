@@ -131,6 +131,7 @@
       "maintainer": "GTV Remote maintainers"
     },
     "deb": {
+      "artifactName": "${productName}-${version}-linux-x64.${ext}",
       "depends": [
         "libgtk-3-0t64",
         "libnotify4",

@@ -4,7 +4,7 @@
   <h1>GTV Desktop Remote</h1>
 
   <p><strong>A desktop remote for Google TV, Apple TV, and Fire TV.</strong><br/>
-  Discover, pair, and control compatible TVs from your Mac - with keyboard support.</p>
+  Discover, pair, and control compatible TVs from your desktop - with keyboard support.</p>
 
   <p>
     <a href="https://github.com/usrivastava92/gtv-desktop-remote/actions/workflows/ci.yml">
@@ -16,7 +16,7 @@
     <a href="https://github.com/usrivastava92/gtv-desktop-remote/releases/latest">
       <img src="https://img.shields.io/github/downloads/usrivastava92/gtv-desktop-remote/total?label=downloads" alt="Total Downloads" />
     </a>
-    <img src="https://img.shields.io/badge/platform-macOS-lightgrey?logo=apple" alt="macOS" />
+    <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20beta%20%7C%20Ubuntu%20beta-lightgrey" alt="macOS, Windows beta, Ubuntu beta" />
     <img src="https://img.shields.io/badge/built%20with-Electron-47848F?logo=electron" alt="Electron" />
     <a href="LICENSE">
       <img src="https://img.shields.io/github/license/usrivastava92/gtv-desktop-remote" alt="License" />
@@ -139,12 +139,13 @@ brew install --cask usrivastava92/tap/gtv-desktop-remote
 
 The Homebrew cask removes the quarantine flag automatically during install and prints fallback steps if macOS still blocks launch.
 
-### Windows and Ubuntu channels (not live yet)
+### Windows and Ubuntu (beta)
 
-The current public v2.2.0 release has only Mac assets. The commands below become
-usable only after an authorized release publishes native installers, the WinGet
-community accepts the package, and the signed APT site is deployed. These free
-channels need no paid certificate, Apple Developer membership, domain or hosting.
+The public v3.0.0 release includes Windows and Ubuntu installers alongside Mac
+downloads. Homebrew and the signed APT repository are live. WinGet is not yet
+available in the community catalog; use the Windows installer below until it is
+accepted. These free channels need no paid certificate, Apple Developer membership,
+domain or hosting.
 Catalog acceptance is not OS code signing: the Windows installer is unsigned and
 may trigger SmartScreen. Do not disable SmartScreen, Defender or other OS security.
 
@@ -159,12 +160,11 @@ Before acceptance, download the published `-win-x64.exe` from Releases and run t
 NSIS installer as an ordinary user. It creates Start Menu/Desktop shortcuts.
 Normal upgrades preserve preferences/devices; uninstall retains app data.
 
-**Ubuntu 24.04 amd64 GNOME**, after repository deployment: install `curl` and `gnupg`
-if absent, download the dedicated repository key, and check its full fingerprint:
-**`2944B9BF24DCE605EF4DAC330A2C77A4D302A240`** (dedicated Ed25519 signing key,
-expires **2031-11-27**). Pages/CI signing configuration is provisioned, but no
-native release or repository deployment has happened. A fingerprint obtained only
-from the same key download is not independent verification.
+**Ubuntu 24.04 amd64 GNOME:** the signed APT repository is live. Install `curl` and
+`gnupg` if absent, download the dedicated repository key, and check its full
+fingerprint: **`2944B9BF24DCE605EF4DAC330A2C77A4D302A240`** (dedicated Ed25519
+signing key, expires **2031-11-27**). A fingerprint obtained only from the same
+key download is not independent verification.
 
 ```bash
 curl --fail --show-error --location \
@@ -189,8 +189,8 @@ sudo apt install gtv-desktop-remote
 For subsequent upgrades, run `sudo apt update` **before**
 `sudo apt install --only-upgrade gtv-desktop-remote`. The repository contains only
 the current release, not an archive; refresh stale indexes before installation.
-Never use `trusted=yes` or disable APT signature verification. Before the site is
-live, install a published DEB with `sudo apt install ./<downloaded-filename>.deb`.
+Never use `trusted=yes` or disable APT signature verification. Alternatively,
+install a downloaded release DEB with `sudo apt install ./<downloaded-filename>.deb`.
 An unlocked GNOME Keyring/session D-Bus is required for Apple/Fire credentials.
 No tray extension or sandbox-disabling flag is required.
 

@@ -45,6 +45,7 @@ jobs:
       - name: Verify public release and prepare or submit manifests
         env:
           RELEASE_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
           SOURCE_REPOSITORY: ${{ github.repository }}
           REQUEST_SUBMIT: ${{ inputs.submit }}
           WINGET_SUBMISSION_TOKEN: ${{ secrets.WINGET_SUBMISSION_TOKEN }}
