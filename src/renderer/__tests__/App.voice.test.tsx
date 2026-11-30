@@ -71,7 +71,7 @@ async function pendingCapture() {
   await waitFor(() => {
     expect(getUserMedia).toHaveBeenCalledTimes(1);
   });
-  expect(screen.getByLabelText('Assistant listening')).toBeInTheDocument();
+  expect(await screen.findByLabelText('Assistant listening')).toBeInTheDocument();
 
   return {
     api,
