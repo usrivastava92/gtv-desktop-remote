@@ -33,12 +33,12 @@ function release() {
     ],
   };
 }
-function releaseFetch(metadata = release(), downloaded = bytes) {
+function releaseFetch(metadata = release(), downloaded = bytes, readToken) {
   return async (url, options = {}) => {
     assert.equal(
       options.headers?.Authorization,
-      undefined,
-      'public downloads never receive the submission credential'
+      url === releaseUrl && readToken ? `Bearer ${readToken}` : undefined,
+      'only source metadata receives the read token; downloads never receive credentials'
     );
     if (url === releaseUrl) return json(metadata);
     if (url === downloadUrl) return new Response(downloaded);
@@ -195,7 +195,13 @@ test('rejects unstable, absent, ambiguous, misnamed, unpublished and unverified 
 test('prepare-only writes valid manifests without mutating GitHub and requires a token only for submission', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'winget-publish-'));
   try {
-    const message = await publish({ tag: 'v2.3.0', outputDir: dir, fetchImpl: releaseFetch() });
+    const message = await publish({
+      tag: 'v2.3.0',
+      outputDir: dir,
+      readToken: 'source-read-token',
+      token: 'separate-submission-token',
+      fetchImpl: releaseFetch(release(), bytes, 'source-read-token'),
+    });
     assert.match(message, /Submission NOT performed/);
     assert.match(message, /not live/);
     assert.equal((await readdir(dir)).length, 3);

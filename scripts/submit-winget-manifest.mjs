@@ -17,12 +17,20 @@ import {
 const API = 'https://api.github.com';
 const UPSTREAM = 'microsoft/winget-pkgs';
 
-export async function prepareRelease({ tag, repository = DEFAULT_REPOSITORY, fetchImpl = fetch }) {
+export async function prepareRelease({
+  tag,
+  repository = DEFAULT_REPOSITORY,
+  readToken,
+  fetchImpl = fetch,
+}) {
   if (!tag?.startsWith('v')) throw new Error('Tag must be exactly vX.Y.Z');
   const version = validateVersion(tag.slice(1));
   validateRepository(repository);
   const response = await fetchImpl(`${API}/repos/${repository}/releases/tags/${tag}`, {
-    headers: { Accept: 'application/vnd.github+json' },
+    headers: {
+      Accept: 'application/vnd.github+json',
+      ...(readToken ? { Authorization: `Bearer ${readToken}` } : {}),
+    },
   });
   if (!response.ok) throw new Error(`Cannot fetch public release ${tag}: HTTP ${response.status}`);
   const release = await response.json();
@@ -242,10 +250,11 @@ export async function publish({
   outputDir,
   submit = false,
   token,
+  readToken,
   fetchImpl = fetch,
 }) {
   if (!outputDir) throw new Error('Missing required argument --output-dir');
-  const prepared = await prepareRelease({ tag, repository, fetchImpl });
+  const prepared = await prepareRelease({ tag, repository, readToken, fetchImpl });
   await writeManifests(outputDir, prepared.manifests);
   if (!submit)
     return 'Submission NOT performed. Manifests prepared only; the WinGet channel is not live. To request community review, rerun with submit enabled and a dedicated WINGET_SUBMISSION_TOKEN.';
@@ -261,6 +270,7 @@ async function main() {
     outputDir: args['output-dir'],
     submit: args.submit,
     token: process.env.WINGET_SUBMISSION_TOKEN,
+    readToken: process.env.GH_TOKEN,
   });
   console.log(message);
   if (process.env.GITHUB_STEP_SUMMARY)

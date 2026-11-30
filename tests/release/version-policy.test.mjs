@@ -6,6 +6,8 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { Arch, PlatformPackager } from 'app-builder-lib';
+
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const config = JSON.parse(readFileSync(join(root, '.releaserc.json'), 'utf8'));
 // Use the production analyzer, its actual rules, and the production notes generator.
@@ -27,6 +29,24 @@ const previewPlugins = config.plugins
     }
     return plugin;
   });
+
+test('DEB naming matches the published release and APT contract', () => {
+  const metadata = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const packager = Object.assign(Object.create(PlatformPackager.prototype), {
+    info: { config: metadata.build },
+    platform: { buildConfigurationKey: 'linux' },
+    platformSpecificBuildOptions: metadata.build.linux,
+    appInfo: { version: metadata.version, sanitizedProductName: metadata.build.productName },
+  });
+  const filename = packager.expandArtifactNamePattern(
+    { ...metadata.build.linux, ...metadata.build.deb },
+    'deb',
+    Arch.x64,
+    '${name}_${version}_${arch}.${ext}',
+    false
+  );
+  assert.equal(filename, `${metadata.build.productName}-${metadata.version}-linux-x64.deb`);
+});
 
 function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
