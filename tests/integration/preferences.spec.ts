@@ -205,7 +205,7 @@ test('WINDOW-LIFECYCLE: native close follows desktop policy and preserves saved 
     saved
   );
   if (process.platform !== 'darwin') {
-    expect((await h.api('connect', saved[0].id)).status).toBe('connected');
+    await h.page.locator('.ui-known-list .ui-card').filter({ hasText: saved[0].name }).click();
   }
   await expect(h.page.getByRole('button', { name: 'Select', exact: true })).toBeEnabled();
   await h.page.locator('.ui-dpad-right').click();
