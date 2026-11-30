@@ -144,7 +144,8 @@ The Homebrew cask removes the quarantine flag automatically during install and p
 The public v3.0.0 release includes Windows and Ubuntu installers alongside Mac
 downloads. Homebrew and the signed APT repository are live. WinGet is not yet
 available in the community catalog; use the Windows installer below until it is
-accepted. These free channels need no paid certificate, Apple Developer membership,
+accepted ([submission status](https://github.com/microsoft/winget-pkgs/pull/492953)).
+These free channels need no paid certificate, Apple Developer membership,
 domain or hosting.
 Catalog acceptance is not OS code signing: the Windows installer is unsigned and
 may trigger SmartScreen. Do not disable SmartScreen, Defender or other OS security.

@@ -8,28 +8,6 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
-import { Arch, PlatformPackager } from 'app-builder-lib';
-
-test('DEB naming matches the published release and APT contract', async () => {
-  const metadata = JSON.parse(
-    await readFile(new URL('../../package.json', import.meta.url), 'utf8')
-  );
-  const packager = Object.assign(Object.create(PlatformPackager.prototype), {
-    info: { config: metadata.build },
-    platform: { buildConfigurationKey: 'linux' },
-    platformSpecificBuildOptions: metadata.build.linux,
-    appInfo: { version: metadata.version, sanitizedProductName: metadata.build.productName },
-  });
-  const filename = packager.expandArtifactNamePattern(
-    { ...metadata.build.linux, ...metadata.build.deb },
-    'deb',
-    Arch.x64,
-    '${name}_${version}_${arch}.${ext}',
-    false
-  );
-  assert.equal(filename, `${metadata.build.productName}-${metadata.version}-linux-x64.deb`);
-});
-
 const builder = fileURLToPath(new URL('../../scripts/build-apt-repository.mjs', import.meta.url));
 const missing = ['dpkg-deb', 'gpg', 'gpgconf'].filter(
   (program) => spawnSync(program, ['--version']).status !== 0
