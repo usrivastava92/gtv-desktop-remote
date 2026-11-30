@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+
 import { generateNotes as generateConventionalNotes } from '@semantic-release/release-notes-generator';
 
 export async function generateNotes(config, context) {
