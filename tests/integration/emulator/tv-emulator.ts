@@ -286,7 +286,7 @@ export class TvEmulator extends EventEmitter {
       }
       this.changed();
     });
-    socket.on('data', (chunk) => {
+    socket.on('data', (chunk: Buffer) => {
       try {
         for (const bytes of reader.push(chunk)) {
           const message = decode(service, bytes);

@@ -150,7 +150,7 @@ class Peer {
       key: clientKey,
       rejectUnauthorized: true,
     });
-    this.socket.on('data', (chunk) => {
+    this.socket.on('data', (chunk: Buffer) => {
       for (const bytes of this.reader.push(chunk)) {
         if (this.waiting) {
           const pending = this.waiting;
