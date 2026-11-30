@@ -1,7 +1,7 @@
 {
   "name": "gtv-desktop-remote",
   "productName": "GTV Remote",
-  "version": "2.2.0",
+  "version": "3.0.0",
   "description": "A desktop remote for Google TV, Apple TV, and Fire TV",
   "packageManager": "yarn@4.19.0",
   "main": "dist-electron/main/main.js",
