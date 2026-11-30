@@ -483,7 +483,7 @@ export class AppleTvReceiver {
     };
     socket.on('data', (chunk) => {
       try {
-        buffer = Buffer.concat([buffer, chunk]);
+        buffer = Buffer.concat([buffer, typeof chunk === 'string' ? Buffer.from(chunk) : chunk]);
         while (buffer.length >= 4) {
           const length = buffer.readUIntBE(1, 3);
           if (buffer.length < length + 4) break;
