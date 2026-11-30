@@ -3,7 +3,9 @@ dist-electron/
 release/
 test-results/
 playwright-report/
+coverage-main/
 node_modules/
+.yarn/
 build/
 public/
 *.lock

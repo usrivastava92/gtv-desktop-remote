@@ -10,7 +10,12 @@ test('STARTUP-BOOTSTRAP: built renderer, preload capability/status and acknowled
   const bootstrap = await h.api('bootstrap');
   expect(bootstrap.devices).toEqual([]);
   expect(bootstrap.deviceState.status).toBe('idle');
-  expect(await h.api('capabilities')).toEqual({ textInput: true, powerToggle: true });
+  expect(await h.api('capabilities')).toEqual({
+    textInput: false,
+    powerToggle: false,
+    supportedCommands: [],
+    assistantVoice: false,
+  });
   const state = JSON.parse(await readFile(path.join(h.profile, 'onboarding.json'), 'utf8'));
   expect(state.acknowledged).toBe(true);
   const dialogs = JSON.parse(await readFile(path.join(h.profile, 'dialogs.json'), 'utf8'));
@@ -240,13 +245,23 @@ test('TRAY-SHOW-HIDE: real installed native menu callbacks control actual window
 }) => {
   const hidden = await h.trayAction('hide-remote');
   expect(hidden.id).toBe('hide-remote');
-  expect(
-    await h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible())
-  ).toBe(false);
+  await expect
+    .poll(() =>
+      h.app.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0];
+        return process.platform === 'darwin' ? !window.isVisible() : window.isMinimized();
+      })
+    )
+    .toBe(true);
   const shown = await h.trayAction('show-remote');
   expect(shown.id).toBe('show-remote');
   await expect
-    .poll(() => h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()))
+    .poll(() =>
+      h.app.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0];
+        return window.isVisible() && !window.isMinimized();
+      })
+    )
     .toBe(true);
   expect((await h.api('bootstrap')).deviceState.status).toBe('idle');
 });

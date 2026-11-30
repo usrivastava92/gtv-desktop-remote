@@ -34,7 +34,7 @@ permissions:
   contents: read
 
 # Comma-separated GitHub usernames that are allowed to trigger this workflow.
-# This is a fast-fail "first line" check — the real, GitHub-enforced gate is
+# This is a fast-fail "first line" check - the real, GitHub-enforced gate is
 # the `environment: production` on each job, which requires an approver
 # configured in repo Settings → Environments → production.
 env:
@@ -76,13 +76,17 @@ jobs:
     # other App credentials) should live on this environment so they cannot
     # leak to unapproved runs.
     environment: production
+    env:
+      GTV_POSTHOG_PROJECT_KEY: ${{ vars.GTV_POSTHOG_PROJECT_KEY }}
+      GTV_SENTRY_DSN: ${{ vars.GTV_SENTRY_DSN }}
+      GTV_RELEASE_CHANNEL: stable
     outputs:
       next-version: ${{ steps.dry-run.outputs.version }}
       will-release: ${{ steps.dry-run.outputs.will_release }}
     steps:
       - name: Record trigger reason
         if: ${{ inputs.reason != '' }}
-        run: echo "Manual release reason — ${{ inputs.reason }}" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "Manual release reason - ${{ inputs.reason }}" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/checkout@v7
         with:
@@ -98,6 +102,14 @@ jobs:
       - run: corepack enable
 
       - run: yarn install --immutable
+
+      - name: Verify generated casks with the actual Homebrew DSL
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_ANALYTICS: '1'
+        run: |
+          brew --version
+          node --test tests/release/homebrew-cask.test.mjs
 
       - name: Determine next version (dry-run)
         id: dry-run
@@ -117,7 +129,7 @@ jobs:
             echo "will_release=true"  >> "$GITHUB_OUTPUT"
           else
             echo "will_release=false" >> "$GITHUB_OUTPUT"
-            echo "No releasable commits — skipping macOS artifact build"
+            echo "No releasable commits - skipping macOS artifact build"
           fi
 
       - name: Patch package.json to next version
@@ -164,12 +176,61 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  build-desktop:
+    name: Build desktop installers
+    needs: build-macos
+    if: needs.build-macos.outputs.will-release == 'true'
+    environment: production
+    env:
+      GTV_POSTHOG_PROJECT_KEY: ${{ vars.GTV_POSTHOG_PROJECT_KEY }}
+      GTV_SENTRY_DSN: ${{ vars.GTV_SENTRY_DSN }}
+      GTV_RELEASE_CHANNEL: beta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+            extension: exe
+          - os: ubuntu-24.04
+            platform: linux
+            extension: deb
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: corepack enable
+      - run: yarn install --immutable
+      - name: Set candidate version
+        env:
+          CANDIDATE_VERSION: ${{ needs.build-macos.outputs.next-version }}
+        run: node -e "const fs=require('fs'); const p=JSON.parse(fs.readFileSync('package.json','utf8')); p.version=process.env.CANDIDATE_VERSION; fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');"
+      - run: yarn build
+      - name: Package unsigned Windows installer
+        if: matrix.platform == 'win'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: yarn electron-builder --win nsis --x64 --publish never
+      - name: Package Ubuntu DEB
+        if: matrix.platform == 'linux'
+        run: yarn electron-builder --linux deb --x64 --publish never
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.platform }}-x64
+          path: release/*.${{ matrix.extension }}
+          if-no-files-found: error
+          retention-days: 1
+
   # ── Job 2: semantic-release ───────────────────────────────────────────────
   release:
     name: Release
     runs-on: ubuntu-latest
-    needs: build-macos
-    if: needs.build-macos.outputs.will-release == 'true'
+    needs: [build-macos, build-desktop]
+    if: always() && needs.build-macos.outputs.will-release == 'true' && needs.build-desktop.result == 'success'
     # Same hard gate as build-macos. In practice this job inherits the
     # approval that was granted to build-macos within the same run, so you
     # only have to approve once per release.
@@ -199,6 +260,12 @@ jobs:
         with:
           name: macos-zip
           path: zip-artifacts
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
+          path: desktop-artifacts
+          merge-multiple: true
 
       - name: Mint source App token
         id: source-token
@@ -328,3 +395,27 @@ jobs:
 
           git commit -m "Update gtv-desktop-remote to ${RELEASE_VERSION}"
           git push origin HEAD:main
+
+  # Catalog/deployment failures are separate jobs; they cannot undo the app release.
+  publish-apt:
+    needs: [release, build-macos]
+    if: needs.release.result == 'success' && needs.build-macos.outputs.will-release == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/publish-apt.yml
+    with:
+      tag: v${{ needs.build-macos.outputs.next-version }}
+
+  publish-winget:
+    needs: [release, build-macos]
+    if: needs.release.result == 'success' && needs.build-macos.outputs.will-release == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/publish-winget.yml
+    with:
+      tag: v${{ needs.build-macos.outputs.next-version }}
+      submit: true
+    secrets:
+      WINGET_SUBMISSION_TOKEN: ${{ secrets.WINGET_SUBMISSION_TOKEN }}

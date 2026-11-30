@@ -1,0 +1,140 @@
+name: Native desktop packages
+
+# Build-only: no release token, release environment, tag, or publishing step.
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'assets/icons/**'
+      - 'scripts/**'
+      - 'tests/unit/main/**'
+      - 'tests/integration/**'
+      - 'vitest.main.config.ts'
+      - 'package.json'
+      - 'yarn.lock'
+      - '.yarn/**'
+      - '.github/workflows/native-packages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win
+            extension: exe
+          - os: ubuntu-24.04
+            platform: linux
+            extension: deb
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: corepack enable
+      - run: yarn install --immutable
+      - name: Install Electron runtime before parallel portability checks
+        run: node node_modules/electron/install.js
+      - name: Deterministic portability and discovery checks
+        run: yarn vitest run --config vitest.main.config.ts --coverage tests/unit/main/googleDiscovery.test.ts tests/unit/main/desktopPolicy.test.ts tests/unit/main/manualUpdater.test.ts
+      - name: Build native installer without publishing
+        run: yarn dist:${{ matrix.platform }}
+        env:
+          # CI packages are unsigned validation artifacts, not a signed release.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          GTV_POSTHOG_PROJECT_KEY: ''
+          GTV_SENTRY_DSN: ''
+      - name: Install and boot NSIS app (returning profile)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = @(Get-ChildItem release/*.exe)
+          if ($installer.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
+          $install = Join-Path $env:RUNNER_TEMP 'gtv-installed'
+          $process = Start-Process -FilePath $installer[0].FullName -ArgumentList @('/S', "/D=$install") -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "NSIS install failed: $($process.ExitCode)" }
+          $exe = Join-Path $install 'GTV Remote.exe'
+          if (-not (Test-Path $exe)) { throw "Installed executable missing: $exe" }
+          $shortcut = Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs/GTV Remote.lnk'
+          if (-not (Test-Path $shortcut)) { throw 'Installed Start Menu entry missing' }
+          $target = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
+          if ($target -ne $exe) { throw "Start Menu target mismatch: $target" }
+          node scripts/native-installed-smoke.mjs "$exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install DEB and native desktop prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ./release/*.deb xvfb xauth openbox x11-utils desktop-file-utils dbus-x11 gnome-keyring libsecret-tools
+      - name: Boot installed DEB app (returning profile, real keyring)
+        if: runner.os == 'Linux'
+        run: |
+          executable=$(command -v gtv-desktop-remote)
+          test -x "$executable"
+          export GTV_INSTALLED_EXECUTABLE="$executable"
+          # Single-quoted child script intentionally expands sandbox variables in bash.
+          # shellcheck disable=SC2016
+          xvfb-run -a --server-args="-screen 0 1280x1024x24" dbus-run-session -- bash -euo pipefail -c '
+            sandbox=$(mktemp -d)
+            wm_pid=""
+            cleanup() {
+              if [ -n "$wm_pid" ]; then
+                kill "$wm_pid" 2>/dev/null || true
+                wait "$wm_pid" 2>/dev/null || true
+              fi
+              rm -rf "$sandbox"
+            }
+            trap cleanup EXIT
+            export XDG_RUNTIME_DIR="$sandbox/runtime"
+            export XDG_DATA_HOME="$sandbox/data"
+            export XDG_CURRENT_DESKTOP=GNOME
+            mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME"
+            openbox >"$sandbox/window-manager.log" 2>&1 &
+            wm_pid=$!
+            wm_ready=0
+            for attempt in {1..50}; do
+              if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -Eq "window id # 0x[0-9a-fA-F]+"; then
+                wm_ready=1
+                break
+              fi
+              if ! kill -0 "$wm_pid" 2>/dev/null; then break; fi
+              sleep 0.1
+            done
+            if [ "$wm_ready" != 1 ]; then
+              echo "::error::Openbox did not publish _NET_SUPPORTING_WM_CHECK"
+              cat "$sandbox/window-manager.log"
+              exit 1
+            fi
+            keyring_environment=$(printf "%s" "isolated-native-keyring" | gnome-keyring-daemon --unlock --components=secrets)
+            eval "$keyring_environment"
+            export GNOME_KEYRING_CONTROL
+            keyring_environment=$(gnome-keyring-daemon --start --components=secrets)
+            eval "$keyring_environment"
+            export GNOME_KEYRING_CONTROL
+            printf "%s" "native-probe" | timeout 10s secret-tool store --label="Native package prerequisite" application gtv-native-smoke
+            test "$(timeout 10s secret-tool lookup application gtv-native-smoke)" = native-probe
+            timeout 10s secret-tool clear application gtv-native-smoke
+            node scripts/native-installed-smoke.mjs "$GTV_INSTALLED_EXECUTABLE"
+          '
+      - name: Upload main-process coverage visibility (selected portability checks)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: main-coverage-${{ matrix.platform }}
+          path: coverage-main/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: experimental-${{ matrix.platform }}-x64
+          path: release/*.${{ matrix.extension }}
+          if-no-files-found: error
+          retention-days: 1

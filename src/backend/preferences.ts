@@ -54,11 +54,16 @@ export class PreferencesController {
   private queue: Promise<unknown> = Promise.resolve();
   private capturePaused = false;
   private captureShortcut: string | null = null;
+  private readonly reportingRevisions = { usageReporting: 0, errorReporting: 0 };
 
   constructor(
     private readonly fs: IFileSystem,
     private readonly storePath: string,
-    private readonly platform: PreferencePlatform
+    private readonly platform: PreferencePlatform,
+    private readonly reporting = { usage: false, errors: false },
+    private readonly onReportingChange: () => void = () => {
+      /* Reporting observer is optional. */
+    }
   ) {
     this.state = {
       shortcut: DEFAULT_SHOW_HIDE_SHORTCUT,
@@ -67,6 +72,10 @@ export class PreferencesController {
       launchAtLogin: false,
       launchAtLoginError: null,
       launchAtLoginSupported: platform.loginSupported,
+      usageReporting: false,
+      errorReporting: false,
+      usageReportingAvailable: reporting.usage,
+      errorReportingAvailable: reporting.errors,
     };
   }
 
@@ -78,6 +87,13 @@ export class PreferencesController {
     try {
       if (await this.fs.exists(this.storePath)) {
         const data: unknown = JSON.parse(await this.fs.readFile(this.storePath, 'utf8'));
+        if (data && typeof data === 'object' && !Array.isArray(data)) {
+          this.state.usageReporting = !('usageReporting' in data) || data.usageReporting === true;
+          this.state.errorReporting = !('errorReporting' in data) || data.errorReporting === true;
+        } else {
+          this.state.usageReporting = false;
+          this.state.errorReporting = false;
+        }
         if (
           data &&
           typeof data === 'object' &&
@@ -86,8 +102,13 @@ export class PreferencesController {
         ) {
           this.state.shortcut = normalizeShortcut(data.shortcut);
         }
+      } else {
+        this.state.usageReporting = true;
+        this.state.errorReporting = true;
       }
     } catch {
+      this.state.usageReporting = false;
+      this.state.errorReporting = false;
       this.state.shortcutError =
         'Saved preferences could not be read. The default shortcut will be used; save a shortcut to repair preferences.';
     }
@@ -141,9 +162,38 @@ export class PreferencesController {
   }
 
   change(input: unknown): Promise<PreferenceResult> {
-    const operation = this.queue.then(() => this.apply(input));
+    let revision: number | undefined;
+    try {
+      if (input && typeof input === 'object' && Object.keys(input).length === 1) {
+        const field =
+          'usageReporting' in input
+            ? 'usageReporting'
+            : 'errorReporting' in input
+              ? 'errorReporting'
+              : null;
+        if (field && typeof (input as Record<string, unknown>)[field] === 'boolean') {
+          revision = ++this.reportingRevisions[field];
+          if ((input as Record<string, unknown>)[field] === false) {
+            // Withdrawal cannot wait behind storage or any earlier preference operation.
+            this.state[field] = false;
+            this.notifyReportingChange();
+          }
+        }
+      }
+    } catch {
+      /* apply() returns the normal validation error for malformed values. */
+    }
+    const operation = this.queue.then(() => this.apply(input, revision));
     this.queue = operation.catch(() => undefined);
     return operation;
+  }
+
+  private notifyReportingChange(): void {
+    try {
+      this.onReportingChange();
+    } catch {
+      /* Optional reporting cannot reject settings. */
+    }
   }
 
   /** Recording temporarily releases only the shortcut this controller owns. */
@@ -182,12 +232,17 @@ export class PreferencesController {
     return operation;
   }
 
-  private async persist(shortcut: string, launchAtLogin: boolean | null): Promise<void> {
+  private async persist(
+    shortcut: string,
+    launchAtLogin: boolean | null,
+    usageReporting = this.state.usageReporting,
+    errorReporting = this.state.errorReporting
+  ): Promise<void> {
     await this.fs.mkdir(path.dirname(this.storePath), { recursive: true });
     const temporary = `${this.storePath}.tmp`;
     await this.fs.writeFile(
       temporary,
-      JSON.stringify({ shortcut, launchAtLogin }, null, 2),
+      JSON.stringify({ shortcut, launchAtLogin, usageReporting, errorReporting }, null, 2),
       'utf8'
     );
     await this.fs.rename(temporary, this.storePath);
@@ -204,12 +259,41 @@ export class PreferencesController {
     return `${[...new Set(modifiers)].sort().join('+')}+${key}`;
   }
 
-  private async apply(input: unknown): Promise<PreferenceResult> {
+  private async apply(input: unknown, revision?: number): Promise<PreferenceResult> {
     try {
-      if (this.capturePaused) throw new Error('Finish or cancel shortcut recording before saving.');
       if (!input || typeof input !== 'object' || Object.keys(input).length !== 1) {
         throw new Error('Choose either a shortcut or Launch at login.');
       }
+      if (
+        ('usageReporting' in input && typeof input.usageReporting === 'boolean') ||
+        ('errorReporting' in input && typeof input.errorReporting === 'boolean')
+      ) {
+        const field = 'usageReporting' in input ? 'usageReporting' : 'errorReporting';
+        const enabled = (input as Record<string, unknown>)[field] as boolean;
+        if (revision !== this.reportingRevisions[field]) {
+          return { preferences: this.getState(), error: null };
+        }
+        const usage = field === 'usageReporting' ? enabled : this.state.usageReporting;
+        const errors = field === 'errorReporting' ? enabled : this.state.errorReporting;
+        try {
+          await this.persist(this.state.shortcut, this.state.launchAtLogin, usage, errors);
+        } catch (error) {
+          if (!enabled) {
+            return {
+              preferences: this.getState(),
+              error: `${field === 'usageReporting' ? 'Usage' : 'Error'} reporting is off for this run, but the change could not be saved. It may still be enabled after restart. Try saving again.`,
+            };
+          }
+          throw error;
+        }
+        // A later withdrawal may have overtaken this write; never reactivate it.
+        if (revision === this.reportingRevisions[field]) {
+          this.state[field] = enabled;
+          this.notifyReportingChange();
+        }
+        return { preferences: this.getState(), error: null };
+      }
+      if (this.capturePaused) throw new Error('Finish or cancel shortcut recording before saving.');
       if ('shortcut' in input && typeof input.shortcut === 'string') {
         let shortcut = normalizeShortcut(input.shortcut);
         const previous = this.state.activeShortcut;

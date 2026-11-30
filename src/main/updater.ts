@@ -16,6 +16,7 @@ import {
   isDmgAsset,
   normalizeVersion,
 } from '../backend/updater/version';
+import { manualUpdateAssetSuffix } from '../shared/desktopPolicy';
 import type { UpdaterStatus } from '../shared/types';
 
 import {
@@ -87,7 +88,7 @@ export function subscribeUpdaterStatus(listener: UpdaterStatusListener): () => v
 }
 
 /**
- * setUpdaterStatus() has been fully retired — all 16 original call
+ * setUpdaterStatus() has been fully retired - all 16 original call
  * sites have been migrated to dispatchUpdaterEvent() across PRs 6a–6h.
  * The function has been deleted. All status transitions now go through the
  * pure UpdaterEvent reducer in src/backend/updater/updaterStatus.ts.
@@ -264,7 +265,7 @@ async function recoverOrphanedRollbackState(state: UpdateState): Promise<UpdateS
     };
 
     await writeUpdateState(recoveredState).catch(() => {
-      // ignore — we'll still surface the rollback in-memory
+      // ignore - we'll still surface the rollback in-memory
     });
     await logInfo('updater', 'Recovered orphaned rollback backup', {
       bundlePath,
@@ -426,7 +427,7 @@ async function createRollbackBackup(targetBundle: string) {
       await fs.rename(rollbackDir, previousRollbackDir);
       movedExisting = true;
     } catch (error) {
-      // ENOENT just means there was no previous rollback dir — fine to proceed.
+      // ENOENT just means there was no previous rollback dir - fine to proceed.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         throw error;
       }
@@ -545,8 +546,7 @@ export async function downloadFile(
   await fs.writeFile(destinationPath, Buffer.concat(chunks));
 }
 
-async function checkForMacUpdate() {
-  dispatchUpdaterEvent({ type: 'check-started' });
+async function checkForPlatformUpdate() {
   dispatchUpdaterEvent({ type: 'check-started' });
 
   const updatesAllowed = integrationEnvironment
@@ -559,15 +559,6 @@ async function checkForMacUpdate() {
     dispatchUpdaterEvent({
       type: 'message',
       message: 'Update checks are disabled in development mode. Set GTV_UPDATER_DEV=1 to test.',
-    });
-    return;
-  }
-
-  if (process.platform !== 'darwin' && !integrationEnvironment?.updater) {
-    // use 'message' event for simple text-only status updates
-    dispatchUpdaterEvent({
-      type: 'message',
-      message: `Updates are not configured for ${process.platform}.`,
     });
     return;
   }
@@ -605,14 +596,21 @@ async function checkForMacUpdate() {
     return;
   }
 
-  const selectedAsset = findBestMacAsset(release.assets);
+  const manualSuffix = manualUpdateAssetSuffix(process.platform, process.arch);
+  const selectedAsset =
+    process.platform === 'darwin' || integrationEnvironment?.updater
+      ? findBestMacAsset(release.assets)
+      : release.assets.find((asset) => manualSuffix && asset.name.endsWith(manualSuffix));
   if (!selectedAsset) {
     cachedRelease = undefined;
     cachedAsset = undefined;
     dispatchUpdaterEvent({
       type: 'check-completed-no-asset',
       latestVersion,
-      message: `Release ${latestVersion} has no compatible macOS asset.`,
+      message:
+        process.platform === 'darwin' || integrationEnvironment?.updater
+          ? `Release ${latestVersion} has no compatible macOS asset.`
+          : `Release ${latestVersion} has no compatible ${process.platform}/${process.arch} installer.`,
     });
     return;
   }
@@ -624,7 +622,10 @@ async function checkForMacUpdate() {
     latestVersion,
     lastCheckedAt: new Date().toISOString(),
     installable: true,
-    message: `Update ${latestVersion} is available.`,
+    message:
+      process.platform === 'darwin' || integrationEnvironment?.updater
+        ? `Update ${latestVersion} is available.`
+        : `Update ${latestVersion} is available. Download the installer, quit the app, then install it manually. Saved devices and preferences are retained; automatic installation and rollback are unavailable.`,
   });
 }
 
@@ -646,7 +647,7 @@ export async function checkForUpdatesInBackground() {
 
   activeBackgroundCheck = (async () => {
     try {
-      await checkForMacUpdate();
+      await checkForPlatformUpdate();
     } catch (error) {
       await logError('updater', 'Update check failed', error);
       dispatchUpdaterEvent({
@@ -671,7 +672,7 @@ export async function checkForUpdatesManually() {
   }
 
   try {
-    await checkForMacUpdate();
+    await checkForPlatformUpdate();
   } catch (error) {
     await logError('updater', 'Update check failed', error);
     // check-failed event (already in reducer since /6d)
@@ -696,13 +697,22 @@ export async function installAvailableUpdate() {
     return await getUpdaterStatus();
   }
 
-  // Guard against re-entry — the renderer polls and could fire install twice.
+  // Guard against re-entry - the renderer polls and could fire install twice.
   if (updaterStatus.inProgress) {
     return await getUpdaterStatus();
   }
 
   const version = updaterStatus.latestVersion;
 
+  if (process.platform !== 'darwin' && !integrationEnvironment?.updater) {
+    await shell.openExternal(cachedAsset.browser_download_url);
+    dispatchUpdaterEvent({
+      type: 'message',
+      message:
+        'Installer opened in your browser. Quit GTV Remote before running the Windows installer or installing the DEB with apt. Saved devices and preferences are retained. Automatic rollback is unavailable.',
+    });
+    return await getUpdaterStatus();
+  }
   if (isDmgAsset(cachedAsset)) {
     if (integrationEnvironment) {
       assertLoopbackUrl(cachedAsset.browser_download_url);
@@ -826,6 +836,14 @@ export async function installAvailableUpdate() {
 }
 
 export async function rollbackToPreviousVersion() {
+  if (process.platform !== 'darwin' && !integrationEnvironment?.updater) {
+    dispatchUpdaterEvent({
+      type: 'message',
+      message:
+        'Automatic rollback is only available on macOS. Install a previous compatible installer manually if needed.',
+    });
+    return await getUpdaterStatus();
+  }
   if (updaterStatus.inProgress) {
     dispatchUpdaterEvent({
       type: 'message',
@@ -934,6 +952,6 @@ export async function rollbackToPreviousVersion() {
 }
 
 export async function getUpdaterStatus(): Promise<UpdaterStatus> {
-  await syncRollbackStatus();
+  if (process.platform === 'darwin' || integrationEnvironment?.updater) await syncRollbackStatus();
   return { ...updaterStatus, currentVersion: updaterVersion() };
 }

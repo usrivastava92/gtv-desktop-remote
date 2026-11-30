@@ -4,7 +4,7 @@ node_modules
 !.yarn/releases/yarn-*.cjs
 dist
 dist-electron
-# electron-builder output directory — anchored & trailing slash so it only
+# electron-builder output directory - anchored & trailing slash so it only
 # matches the top-level build output, not files named "release" elsewhere
 # in the tree (e.g. bin/release).
 /release/
@@ -16,6 +16,7 @@ build
 
 **/**.log
 coverage
+coverage-main/
 captures
 /test-results/
 /playwright-report/

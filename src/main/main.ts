@@ -2,12 +2,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, Tray } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  shell,
+  Tray,
+} from 'electron';
 
 import { showOnboardingOnce } from '../backend/app/onboarding';
 import { createNodeFileSystem } from '../backend/core/fileSystem';
 import { PreferencesController } from '../backend/preferences';
-import { INVOKE_CHANNELS } from '../shared/ipcContract';
+import { EVENT_CHANNELS, INVOKE_CHANNELS } from '../shared/ipcContract';
+import { REPORTING_PRIVACY_POLICY_URL } from '../shared/telemetry';
 import type {
   CommandDispatchRequest,
   CommandDropReport,
@@ -17,7 +27,10 @@ import type {
 } from '../shared/types';
 
 import { captureIpc, closeCapture, initCapture } from './capture';
-import { GoogleTvAdapter } from './device/googleTvAdapter';
+import { AppleTvProvider } from './device/appleTvProvider';
+import { FireTvProvider } from './device/fireTvProvider';
+import { GoogleTvProvider } from './device/googleTvProvider';
+import { TvAdapter } from './device/tvAdapter';
 import {
   getLogin,
   integrationEnvironment,
@@ -29,6 +42,14 @@ import {
 } from './integrationEnvironment';
 import { getLoggerPath, logError, logInfo } from './logger';
 import { commandMetricsStore } from './metrics';
+import { parseUsageSuppression, TelemetryController, type UsageEvent } from './telemetry';
+import {
+  createErrorAdapter,
+  createUsageAdapter,
+  sentryEndpoint,
+  usageEndpoint,
+} from './telemetryAdapters';
+import { telemetryBuildConfig } from './telemetryBuildConfig';
 import {
   checkForUpdatesInBackground,
   checkForUpdatesManually,
@@ -43,8 +64,99 @@ declare const _MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 let tray: Tray | undefined;
 let windowRef: BrowserWindow | undefined;
 
-const adapter = new GoogleTvAdapter();
+const adapter = new TvAdapter([
+  new GoogleTvProvider(),
+  new AppleTvProvider(),
+  new FireTvProvider(),
+]);
 const appName = 'GTV Remote';
+const reportingAvailability = {
+  usage: !integrationEnvironment && Boolean(usageEndpoint(telemetryBuildConfig.posthogProjectKey)),
+  errors: !integrationEnvironment && Boolean(sentryEndpoint(telemetryBuildConfig.sentryDsn)),
+};
+const reportingMetadata = {
+  version: /^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(app.getVersion())
+    ? app.getVersion()
+    : 'unknown',
+  os:
+    process.platform === 'darwin'
+      ? ('macOS' as const)
+      : process.platform === 'win32'
+        ? ('Windows' as const)
+        : process.platform === 'linux'
+          ? ('Linux' as const)
+          : ('unknown' as const),
+};
+const usageStatePath = path.join(app.getPath('userData'), 'telemetry-usage.json');
+let usageWrite: Promise<void> = Promise.resolve();
+const telemetry = new TelemetryController({
+  usage: reportingAvailability.usage
+    ? (installationId) =>
+        createUsageAdapter(telemetryBuildConfig, reportingMetadata, installationId)
+    : undefined,
+  errors: reportingAvailability.errors
+    ? () => createErrorAdapter(telemetryBuildConfig, reportingMetadata)
+    : undefined,
+  loadUsage: async () => {
+    try {
+      const text = await fs.promises.readFile(usageStatePath, 'utf8');
+      if (text.length > 1024) return null;
+      return parseUsageSuppression(JSON.parse(text));
+    } catch {
+      return null;
+    }
+  },
+  saveUsage: (state) => {
+    usageWrite = usageWrite
+      .catch(() => {
+        /* A prior failed write must not poison later suppression writes. */
+      })
+      .then(async () => {
+        await fs.promises.mkdir(path.dirname(usageStatePath), { recursive: true });
+        await fs.promises.writeFile(`${usageStatePath}.tmp`, JSON.stringify(state), 'utf8');
+        await fs.promises.rename(`${usageStatePath}.tmp`, usageStatePath);
+      });
+    return usageWrite;
+  },
+});
+let activeReportingFamily: UsageEvent['family'];
+function reportConnectedProvider(): void {
+  // Detached from connect/pair outcomes: never await reporting or its bookkeeping.
+  void adapter
+    .getBootstrapState()
+    .then((state) => {
+      if (state.deviceState.status !== 'connected') return;
+      const platform =
+        state.devices.find((device) => device.id === state.deviceState.activeDeviceId)?.platform ??
+        'google-tv';
+      activeReportingFamily =
+        platform === 'google-tv'
+          ? 'google_tv'
+          : platform === 'apple-tv'
+            ? 'apple_tv'
+            : platform === 'fire-tv'
+              ? 'fire_tv'
+              : undefined;
+      telemetry.activity(activeReportingFamily);
+    })
+    .catch(() => {
+      /* Reporting bookkeeping is detached from connection success. */
+    });
+}
+function updateReportingConsent(): void {
+  try {
+    const state = preferences.getState();
+    telemetry.configure(state);
+    if (windowRef && !windowRef.webContents.isDestroyed()) {
+      windowRef.webContents.send(
+        EVENT_CHANNELS.telemetryConsent,
+        state.errorReporting && state.errorReportingAvailable
+      );
+    }
+  } catch {
+    /* A closed renderer/optional reporting must not reject a preference change. */
+  }
+}
 const preferences = new PreferencesController(
   createNodeFileSystem(),
   path.join(app.getPath('userData'), 'preferences.json'),
@@ -60,7 +172,9 @@ const preferences = new PreferencesController(
     loginSupported: loginSupported(),
     getLogin,
     setLogin,
-  }
+  },
+  reportingAvailability,
+  updateReportingConsent
 );
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 
@@ -95,7 +209,7 @@ function loadMenubarIcon(size: number) {
 }
 
 function createTrayImage() {
-  const trayImage = loadMenubarIcon(18);
+  const trayImage = process.platform === 'darwin' ? loadMenubarIcon(18) : loadPngIcon(32);
 
   if (process.platform === 'darwin') {
     trayImage.setTemplateImage(true);
@@ -135,8 +249,23 @@ function attachWindowDiagnostics(window: BrowserWindow) {
   });
 
   window.webContents.on('render-process-gone', (_event, details) => {
+    activeReportingFamily = undefined;
+    if (!['clean-exit', 'killed'].includes(details.reason)) {
+      telemetry.report({
+        category: 'RendererExit',
+        process: 'renderer',
+        frames: [],
+        exitReason: details.reason,
+      });
+    }
     void preferences.setShortcutCapture(false);
     void logError('renderer', 'Render process exited unexpectedly', details);
+  });
+  window.webContents.on('preload-error', (_event, _preloadPath, error) => {
+    telemetry.error(error, 'preload');
+  });
+  window.webContents.on('did-finish-load', () => {
+    updateReportingConsent();
   });
 
   window.webContents.on('unresponsive', () => {
@@ -176,9 +305,17 @@ async function createWindow(): Promise<BrowserWindow> {
   if (process.platform === 'darwin') {
     window.setWindowButtonVisibility(false);
   }
-  window.setSkipTaskbar(true);
+  window.setSkipTaskbar(process.platform === 'darwin');
 
   attachWindowDiagnostics(window);
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === REPORTING_PRIVACY_POLICY_URL) {
+      void shell.openExternal(url).catch(() => {
+        // Intentionally drop failures; opening this optional external policy must not disrupt the app.
+      });
+    }
+    return { action: 'deny' };
+  });
 
   const unsubscribeUpdater = subscribeUpdaterStatus((status) => {
     if (window.isDestroyed() || window.webContents.isDestroyed()) {
@@ -195,10 +332,6 @@ async function createWindow(): Promise<BrowserWindow> {
 
   window.on('blur', () => {
     void preferences.setShortcutCapture(false);
-    // An explicit hide also emits blur; do not enqueue another native hide before a later show.
-    if (window.isVisible() && !window.webContents.isDevToolsOpened()) {
-      window.hide();
-    }
   });
 
   window.on('closed', () => {
@@ -223,6 +356,7 @@ async function ensureWindow(): Promise<BrowserWindow> {
 
 async function showWindow() {
   const window = await ensureWindow();
+  if (window.isMinimized()) window.restore();
   window.show();
   if (process.platform === 'darwin') {
     app.focus({ steal: true });
@@ -235,14 +369,15 @@ function hideWindow() {
     return;
   }
 
-  windowRef.hide();
+  if (process.platform === 'darwin') windowRef.hide();
+  else windowRef.minimize();
 }
 
 async function toggleWindow() {
   const window = await ensureWindow();
 
-  if (window.isVisible()) {
-    window.hide();
+  if (window.isVisible() && !window.isMinimized()) {
+    hideWindow();
     return;
   }
 
@@ -286,6 +421,35 @@ function buildContextMenu() {
 
 function buildApplicationMenu() {
   if (process.platform !== 'darwin') {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        {
+          label: 'File',
+          submenu: [
+            {
+              label: 'Check for Updates…',
+              click: () => {
+                void handleManualUpdateCheckFromMenu();
+              },
+            },
+            { type: 'separator' },
+            { label: 'Quit GTV Remote', role: 'quit' },
+          ],
+        },
+        {
+          label: 'Edit',
+          submenu: [
+            { role: 'undo' },
+            { role: 'redo' },
+            { type: 'separator' },
+            { role: 'cut' },
+            { role: 'copy' },
+            { role: 'paste' },
+            { role: 'selectAll' },
+          ],
+        },
+      ])
+    );
     return;
   }
 
@@ -352,13 +516,21 @@ async function showUpdaterResultDialog(status: UpdaterStatus) {
   if (status.updateInstallable) {
     const choice = await showMessageBox({
       type: 'info',
-      buttons: ['Update now', 'Later'],
+      buttons: [
+        process.platform === 'darwin' || integrationEnvironment?.updater
+          ? 'Update now'
+          : 'Download update',
+        'Later',
+      ],
       defaultId: 0,
       cancelId: 1,
       icon: loadPngIcon(128),
       title: 'Update Available',
       message: `Version ${status.latestVersion ?? 'unknown'} is available.`,
-      detail: 'Install now or update later.',
+      detail:
+        process.platform === 'darwin' || integrationEnvironment?.updater
+          ? 'Install now or update later.'
+          : 'Download the installer in your browser, quit GTV Remote, then install it to upgrade. Saved devices and preferences are retained. Automatic installation and rollback are unavailable.',
     });
 
     if (choice.response === 0) {
@@ -388,23 +560,36 @@ async function showFirstLaunchHint(activeShortcut: string | null) {
       createNodeFileSystem(),
       path.join(app.getPath('userData'), 'onboarding.json'),
       async () => {
-        // An app-modal dialog has no remote-window parent: blur auto-hide cannot hide the hint.
+        // App-modal hint remains usable independently of remote-window focus.
         if (process.platform === 'darwin') {
           app.focus({ steal: true });
         }
         const result = await showMessageBox({
           type: 'info',
           title: 'Welcome to GTV Remote',
-          message: 'Your remote lives in the menu bar',
-          detail: [
-            'Look for the GTV Remote icon in the menu bar at the top of your screen. The app does not stay in the Dock.',
-            'Click the menu-bar icon to show or hide the remote. Right-click it for Show Remote, Hide Remote, and Quit.',
-            'The remote automatically hides when you click away or switch to another app. Hiding it does not quit the app.',
-            activeShortcut
-              ? `Global shortcut: ${activeShortcut} shows or hides the remote from any app.`
-              : 'The global shortcut is unavailable; use the menu-bar icon to show or hide the remote.',
-            'To exit completely, right-click the menu-bar icon and choose Quit.',
-          ].join('\n\n'),
+          message:
+            process.platform === 'darwin'
+              ? 'Your remote lives in the menu bar'
+              : 'Your desktop remote is ready',
+          detail: (process.platform === 'darwin'
+            ? [
+                'Look for the GTV Remote icon in the menu bar at the top of your screen. The app does not stay in the Dock.',
+                'Click the menu-bar icon to show or hide the remote. Right-click it for Show Remote, Hide Remote, and Quit.',
+                'The remote stays visible when you switch apps. Use the menu-bar icon or shortcut to hide it without quitting.',
+                activeShortcut
+                  ? `Global shortcut: ${activeShortcut} shows or hides the remote from any app.`
+                  : 'The global shortcut is unavailable; use the menu-bar icon to show or hide the remote.',
+                'To exit completely, right-click the menu-bar icon and choose Quit.',
+              ]
+            : [
+                'Open GTV Remote from the Windows Start Menu/taskbar or Linux application launcher. The tray icon is optional.',
+                'Hide Remote minimizes the window. Closing the last window quits the app; use File → Quit to exit explicitly.',
+                activeShortcut
+                  ? `Global shortcut: ${activeShortcut} shows or minimizes the remote.`
+                  : 'The global shortcut is unavailable. Open the remote from the taskbar or application launcher; Wayland shortcuts are best-effort.',
+                'Updates are downloaded and installed manually. Launch at login is not supported on this platform.',
+              ]
+          ).join('\n\n'),
           buttons: ['Got it'],
           defaultId: 0,
           cancelId: 0,
@@ -425,19 +610,24 @@ async function bootstrapApp() {
   }
   const micGranted = await microphoneGranted();
   if (!micGranted) {
-    await logInfo('main', 'Microphone access not granted — voice assistant will be unavailable');
+    await logInfo('main', 'Microphone access not granted - voice assistant will be unavailable');
   }
   windowRef = await createWindow();
-  tray = new Tray(createTrayImage());
-  tray.setToolTip(appName);
   const trayMenu = buildContextMenu();
-  tray.setContextMenu(trayMenu);
   if (integrationEnvironment) recordIntegrationTrayMenu(trayMenu);
-  tray.on('click', () => {
-    void toggleWindow();
-  });
-
+  try {
+    tray = new Tray(createTrayImage());
+    tray.setToolTip(appName);
+    tray.setContextMenu(trayMenu);
+    tray.on('click', () => {
+      void toggleWindow();
+    });
+  } catch (error) {
+    await logError('main', 'Tray unavailable; use the desktop launcher', error);
+    if (process.platform === 'darwin') void app.dock?.show();
+  }
   await preferences.initialize();
+  updateReportingConsent();
   await logInfo('main', 'Application bootstrap complete', {
     shortcut: preferences.getState().activeShortcut,
     logPath: getLoggerPath(),
@@ -452,6 +642,7 @@ async function bootstrapApp() {
 
 app.setName(appName);
 process.title = appName;
+if (process.platform === 'win32') app.setAppUserModelId('com.utkarsh.gtvdesktopremote');
 
 if (!hasSingleInstanceLock) {
   app.quit();
@@ -461,6 +652,7 @@ if (!hasSingleInstanceLock) {
   });
 
   app.on('activate', () => {
+    telemetry.activity();
     void checkForUpdatesInBackground();
     void showWindow();
   });
@@ -486,12 +678,27 @@ function registerIpc() {
     return guardedListener;
   };
   handle(ch.preferencesGet, (event) => {
+    if (event.sender === windowRef?.webContents) telemetry.activity();
     if (event.sender !== windowRef?.webContents) throw new Error('Untrusted preferences request');
     return preferences.refresh();
   });
-  handle(ch.preferencesChange, (event, change: unknown) => {
+  handle(ch.preferencesChange, async (event, change: unknown) => {
     if (event.sender !== windowRef?.webContents) throw new Error('Untrusted preferences request');
-    return preferences.change(change);
+    const result = await preferences.change(change);
+    return result;
+  });
+  handle(ch.telemetryError, (event, input: unknown) => {
+    const expectedUrl =
+      app.isPackaged || integrationEnvironment
+        ? pathToFileURL(getRendererEntryPath()).href
+        : 'http://localhost:5173/';
+    if (
+      event.sender !== windowRef?.webContents ||
+      event.senderFrame !== event.sender.mainFrame ||
+      event.senderFrame.url !== expectedUrl
+    )
+      return;
+    telemetry.report(input);
   });
   handle(ch.preferencesShortcutCapture, (event, recording: unknown) => {
     if (event.sender !== windowRef?.webContents) throw new Error('Untrusted preferences request');
@@ -531,24 +738,32 @@ function registerIpc() {
     ch.devicePair,
     captureIpc(ch.devicePair, async (_event: unknown, request: PairingRequest) => {
       await adapter.pair(request);
+      reportConnectedProvider();
       return undefined;
     })
   );
   handle(
     ch.deviceConnect,
-    captureIpc(ch.deviceConnect, async (_event: unknown, deviceId: string) =>
-      adapter.connect(deviceId)
-    )
+    captureIpc(ch.deviceConnect, async (_event: unknown, deviceId: string) => {
+      const state = await adapter.connect(deviceId);
+      reportConnectedProvider();
+      return state;
+    })
   );
   handle(
     ch.deviceDisconnect,
-    captureIpc(ch.deviceDisconnect, async () => adapter.disconnect())
+    captureIpc(ch.deviceDisconnect, async () => {
+      const state = await adapter.disconnect();
+      activeReportingFamily = undefined;
+      return state;
+    })
   );
   handle(
     ch.deviceCommand,
     captureIpc(ch.deviceCommand, async (_event: unknown, request: CommandDispatchRequest) => {
       commandMetricsStore.recordIpcReceived(request);
-      return adapter.sendCommand(request);
+      await adapter.sendCommand(request);
+      telemetry.activity(activeReportingFamily);
     })
   );
   handle(
@@ -628,24 +843,28 @@ if (hasSingleInstanceLock) {
       await bootstrapApp();
     } catch (error) {
       await logError('main', 'Application bootstrap failed', error);
+      telemetry.error(error);
       throw error;
     }
   });
 }
 
 process.on('uncaughtException', (error) => {
+  telemetry.error(error);
   void logError('main', 'Uncaught exception', error);
 });
 
 process.on('unhandledRejection', (reason) => {
+  telemetry.error(reason);
   void logError('main', 'Unhandled rejection', reason);
 });
 
 app.on('will-quit', () => {
+  telemetry.shutdown();
   globalShortcut.unregisterAll();
   closeCapture();
 });
 
 app.on('window-all-closed', () => {
-  // Keep the app alive in the menu bar.
+  if (process.platform !== 'darwin') app.quit();
 });

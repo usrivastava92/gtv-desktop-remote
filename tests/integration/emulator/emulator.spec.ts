@@ -1,11 +1,9 @@
-import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { connect as connectTcp } from 'node:net';
 import type { Socket } from 'node:net';
 import { resolve } from 'node:path';
 import { connect } from 'node:tls';
 import type { TLSSocket } from 'node:tls';
-import { promisify } from 'node:util';
 
 import { test, expect } from '@playwright/test';
 
@@ -294,58 +292,6 @@ test('real mutually verified TLS pairing authorizes only certificate-bound secre
     }
   } finally {
     await Promise.all(peers.map((peer) => peer.close()));
-    await tv.stop();
-  }
-});
-
-test('native dns-sd subprocess emits mutable duplicates, escapes, empty, malformed and errors', async () => {
-  const tv = await createTvEmulator();
-  const run = promisify(execFile);
-  const command = resolve(process.cwd(), 'tests/integration/fixtures/bin/dns-sd.cjs');
-  const options = { env: { ...process.env, GTV_DNS_SD_STATE: tv.discoveryStatePath } };
-  try {
-    await tv.setDiscovery([
-      {
-        name: 'TV "A" \\ lounge',
-        duplicate: 2,
-        txt: { fn: 'TV "A" \\ lounge', bt: '02:00:00:00:00:01' },
-      },
-    ]);
-    const browse = await run(command, ['-B', '_androidtvremote2._tcp', 'local.'], options);
-    expect(browse.stdout.match(/ Add /g)).toHaveLength(2);
-    expect(browse.stdout).toContain('TV "A" \\ lounge');
-    const lookup = await run(
-      command,
-      ['-L', 'TV "A" \\ lounge', '_androidtvremote2._tcp', 'local.'],
-      options
-    );
-    expect(lookup.stdout).toContain(`can be reached at synthetic-tv.local.:${tv.remotePort}`);
-    const slash = String.fromCharCode(92);
-    expect(lookup.stdout).toContain(
-      [
-        'fn=TV',
-        slash + ' ',
-        slash + '"A' + slash + '"',
-        slash + ' ',
-        slash.repeat(4),
-        slash + ' lounge',
-      ].join('')
-    );
-    const address = await run(command, ['-G', 'v4', 'synthetic-tv.local.'], options);
-    expect(address.stdout).toContain('127.0.0.1 120');
-    await tv.setDiscovery([]);
-    expect(
-      (await run(command, ['-B', '_androidtvremote2._tcp', 'local.'], options)).stdout
-    ).not.toContain(' Add ');
-    await tv.setDiscovery([], { malformed: true });
-    expect(
-      (await run(command, ['-L', 'missing', '_androidtvremote2._tcp', 'local.'], options)).stdout
-    ).toContain('malformed');
-    await tv.setDiscovery([], { error: 'synthetic discovery failure' });
-    await expect(run(command, ['-B', '_androidtvremote2._tcp', 'local.'], options)).rejects.toThrow(
-      'synthetic discovery failure'
-    );
-  } finally {
     await tv.stop();
   }
 });

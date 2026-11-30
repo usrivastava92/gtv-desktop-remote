@@ -1,0 +1,24 @@
+name: Distribution checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  distribution:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Install free package and signing tools
+        run: sudo apt-get update && sudo apt-get install --yes dpkg-dev gnupg
+      - name: Exercise generated distribution output and integrity
+        run: node --test tests/distribution/*.test.mjs

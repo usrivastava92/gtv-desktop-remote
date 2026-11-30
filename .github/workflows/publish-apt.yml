@@ -1,0 +1,121 @@
+name: Publish APT repository
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Exact stable public release tag (vX.Y.Z)
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact stable public release tag (vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apt-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    environment: production
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      APT_SIGNING_FINGERPRINT: ${{ vars.APT_SIGNING_FINGERPRINT }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Install free repository tools
+        run: sudo apt-get update && sudo apt-get install --yes dpkg-dev gnupg
+      - name: Download exact stable public release and verify asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { createWriteStream } from 'node:fs';
+          import { Readable, Transform } from 'node:stream';
+          import { pipeline } from 'node:stream/promises';
+          const tag = process.env.RELEASE_TAG;
+          if (!/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag)) throw new Error('Expected stable vX.Y.Z tag');
+          const repository = 'usrivastava92/gtv-desktop-remote';
+          const response = await fetch(`https://api.github.com/repos/${repository}/releases/tags/${tag}`, {
+            headers: { Authorization: `Bearer ${process.env.GH_TOKEN}`, Accept: 'application/vnd.github+json' },
+          });
+          if (!response.ok) throw new Error(`Release lookup failed: ${response.status}`);
+          const release = await response.json();
+          if (release.tag_name !== tag || release.draft || release.prerelease) throw new Error('Expected exact public stable release');
+          const candidates = release.assets.filter(asset => asset.name.endsWith('-linux-x64.deb'));
+          if (candidates.length !== 1) throw new Error('Expected exactly one published -linux-x64.deb asset');
+          const asset = candidates[0];
+          const names = [`GTV Remote-${tag.slice(1)}-linux-x64.deb`, `GTV.Remote-${tag.slice(1)}-linux-x64.deb`];
+          if (!names.includes(asset.name) || asset.state !== 'uploaded') throw new Error('Unexpected DEB asset name/state');
+          if (!/^sha256:[a-f0-9]{64}$/.test(asset.digest ?? '')) throw new Error('Release asset lacks a SHA256 digest');
+          const expectedUrl = `https://github.com/${repository}/releases/download/${tag}/${encodeURIComponent(asset.name)}`;
+          if (decodeURI(asset.browser_download_url) !== decodeURI(expectedUrl)) throw new Error('Unexpected release asset URL');
+          const download = await fetch(expectedUrl);
+          if (!download.ok || !download.body) throw new Error(`Asset download failed: ${download.status}`);
+          const hash = createHash('sha256');
+          let size = 0;
+          await pipeline(Readable.fromWeb(download.body), new Transform({ transform(chunk, encoding, callback) {
+            hash.update(chunk); size += chunk.length; callback(null, chunk);
+          } }), createWriteStream('release.deb', { flags: 'wx' }));
+          if (`sha256:${hash.digest('hex')}` !== asset.digest || size !== asset.size) throw new Error('Release DEB integrity mismatch');
+          NODE
+          test "$(dpkg-deb --field release.deb Version)" = "${RELEASE_TAG#v}"
+      - name: Configure private signing key directory
+        run: echo "GNUPGHOME=$RUNNER_TEMP/apt-gnupg" >> "$GITHUB_ENV"
+      - name: Import dedicated signing key and build repository
+        env:
+          APT_SIGNING_PRIVATE_KEY: ${{ secrets.APT_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$APT_SIGNING_PRIVATE_KEY" || { echo 'APT_SIGNING_PRIVATE_KEY secret is required' >&2; exit 1; }
+          [[ "$APT_SIGNING_FINGERPRINT" =~ ^([[:xdigit:]]{40}|[[:xdigit:]]{64})$ ]] || { echo 'Full APT_SIGNING_FINGERPRINT variable is required' >&2; exit 1; }
+          install -d -m 700 "$RUNNER_TEMP/apt-gnupg"
+          printf '%s\n' "$APT_SIGNING_PRIVATE_KEY" | gpg --batch --import
+          unset APT_SIGNING_PRIVATE_KEY
+          node scripts/build-apt-repository.mjs --deb release.deb --output-dir apt-site --signing-fingerprint "$APT_SIGNING_FINGERPRINT"
+      - name: Validate signatures using only exported public key
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$RUNNER_TEMP/apt-verify"
+          gpg --batch --homedir "$RUNNER_TEMP/apt-verify" --import apt-site/apt-repo.asc
+          EXPORTED=$(gpg --batch --homedir "$RUNNER_TEMP/apt-verify" --with-colons --list-keys | awk -F: '$1 == "fpr" {print $10; exit}')
+          test "$EXPORTED" = "${APT_SIGNING_FINGERPRINT^^}"
+          gpg --batch --homedir "$RUNNER_TEMP/apt-verify" --verify apt-site/dists/stable/InRelease
+          gpg --batch --homedir "$RUNNER_TEMP/apt-verify" --verify apt-site/dists/stable/Release.gpg apt-site/dists/stable/Release
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: apt-site
+      - name: Remove private key material
+        if: always()
+        run: |
+          gpgconf --kill gpg-agent || true
+          rm -rf -- "$RUNNER_TEMP/apt-gnupg" "$RUNNER_TEMP/apt-verify"
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - name: Deploy signed repository to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
