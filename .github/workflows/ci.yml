@@ -11,6 +11,12 @@ on:
       - 'renovate/**'
   pull_request:
   workflow_dispatch:
+    inputs:
+      integration_grep:
+        description: 'Optional integration test title regex (manual runs only)'
+        required: false
+        default: ''
+        type: string
 
 jobs:
   # ── shared setup ──────────────────────────────────────────────────────────
@@ -114,6 +120,7 @@ jobs:
         run: node --test tests/release/version-policy.test.mjs
 
   integration:
+    name: ${{ github.event_name == 'workflow_dispatch' && inputs.integration_grep && 'integration (targeted smoke)' || 'integration' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -129,18 +136,47 @@ jobs:
       - name: Install Electron display and media prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth zip unzip dbus-x11 gnome-keyring libsecret-1-0 libsecret-tools libnss3 libatk1.0-0 libatk-bridge2.0-0 libgtk-3-0 libgbm1 libasound2t64 libxss1 libxtst6
+          sudo apt-get install -y xvfb xauth openbox x11-utils zip unzip dbus-x11 gnome-keyring libsecret-1-0 libsecret-tools libnss3 libatk1.0-0 libatk-bridge2.0-0 libgtk-3-0 libgbm1 libasound2t64 libxss1 libxtst6
       - run: yarn build
       - run: yarn typecheck:integration
       - name: Real Electron functional guardrail
+        env:
+          INTEGRATION_GREP: ${{ github.event_name == 'workflow_dispatch' && inputs.integration_grep || '' }}
         run: |
+          # Expand session variables in the child shell, not the outer runner shell.
+          # shellcheck disable=SC2016
           xvfb-run -a --server-args="-screen 0 1280x1024x24" dbus-run-session -- bash -euo pipefail -c '
             sandbox=$(mktemp -d)
-            trap '\''rm -rf "$sandbox"'\'' EXIT
+            wm_pid=""
+            cleanup() {
+              if [ -n "$wm_pid" ]; then
+                kill "$wm_pid" 2>/dev/null || true
+                wait "$wm_pid" 2>/dev/null || true
+              fi
+              rm -rf "$sandbox"
+            }
+            trap cleanup EXIT
             export XDG_RUNTIME_DIR="$sandbox/runtime"
             export XDG_DATA_HOME="$sandbox/data"
             export XDG_CURRENT_DESKTOP=GNOME
             mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME"
+            # Xvfb supplies a display, not a window manager for native minimize/restore.
+            openbox >"$sandbox/window-manager.log" 2>&1 &
+            wm_pid=$!
+            wm_ready=0
+            for attempt in {1..50}; do
+              if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -Eq "window id # 0x[0-9a-fA-F]+"; then
+                wm_ready=1
+                break
+              fi
+              if ! kill -0 "$wm_pid" 2>/dev/null; then break; fi
+              sleep 0.1
+            done
+            if [ "$wm_ready" != 1 ]; then
+              echo "::error::Openbox did not publish _NET_SUPPORTING_WM_CHECK"
+              cat "$sandbox/window-manager.log"
+              exit 1
+            fi
             # Unlock/create the encrypted login keyring, then complete session initialization.
             # Start under the same display and D-Bus session as every Electron process.
             keyring_environment=$(printf "%s" "isolated-ci-keyring" | gnome-keyring-daemon --unlock --components=secrets)
@@ -160,7 +196,11 @@ jobs:
             fi
             timeout 20s secret-tool clear application gtv-ci-prerequisite
             timeout 30s yarn electron tests/integration/platform-fixtures/safe-storage.cjs --no-sandbox --password-store=gnome-libsecret
-            yarn test:integration
+            if [ -n "$INTEGRATION_GREP" ]; then
+              yarn test:integration --grep "$INTEGRATION_GREP"
+            else
+              yarn test:integration
+            fi
           '
       - name: Upload sanitized functional diagnostics
         if: always()
@@ -189,6 +229,7 @@ jobs:
           node --test tests/release/homebrew-cask.test.mjs
 
   build:
+    name: ${{ github.event_name == 'workflow_dispatch' && inputs.integration_grep && 'build (targeted smoke)' || 'build' }}
     needs: [format, lint, typecheck, test, integration, release-preview, homebrew]
     runs-on: ubuntu-latest
     if: "!contains(github.event.head_commit.message, '[skip ci]')"

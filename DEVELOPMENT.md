@@ -73,11 +73,13 @@ yarn build
 yarn test:integration
 ```
 
-Linux needs Xvfb/Xauth, ZIP/unzip, Electron display/audio libraries, `dbus-x11`, `gnome-keyring` and `libsecret-1-0`. Run the suite inside a D-Bus session with a real unlocked Secret Service, as in `.github/workflows/ci.yml`; Xvfb alone cannot persist encrypted Apple/Fire credentials. The Linux harness explicitly selects `gnome-libsecret`; unavailable encryption remains a hard failure, never a plaintext fallback. `yarn typecheck:integration` checks runner, native fixtures and emulator, and is also included in `yarn typecheck`.
+Linux needs Xvfb/Xauth, Openbox, `x11-utils`, ZIP/unzip, Electron display/audio libraries, `dbus-x11`, `gnome-keyring` and `libsecret-1-0`. Run the WM, keyring and Electron inside the same Xvfb/D-Bus session with a real unlocked Secret Service, as in `.github/workflows/ci.yml`; Xvfb alone cannot handle native minimize/restore or persist encrypted Apple/Fire credentials. CI waits for the real `_NET_SUPPORTING_WM_CHECK` property using `xprop` before Electron starts and cleans up Openbox on exit. The Linux harness explicitly selects `gnome-libsecret`; unavailable encryption remains a hard failure, never a plaintext fallback. `yarn typecheck:integration` checks runner, native fixtures and emulator, and is also included in `yarn typecheck`.
 
 The runner launches the actual package entry and built renderer, isolates each profile under the OS temporary directory, bootstraps explicit client-certificate trust after an initial refused pairing attempt, and uses genuine TLS plus an independent stateful Google TV model. Chromium fake-device WAV capture exercises production microphone/PCM code. Updates use loopback HTTP and real sandbox ZIP/install/rollback effects, never GitHub, `/Applications`, a live TV or user login/microphone settings.
 
 See [the complete scenario matrix and fidelity boundaries](tests/integration/README.md). Mandatory CI runs the same suite under Xvfb and uploads failure-only traces, screenshots, video and sanitized protocol diagnostics; final build depends on the functional job. This does not certify firmware interoperability or physical macOS permissions/signing/menu-bar behavior.
+
+For focused Linux window-state verification, manually dispatch with `gh workflow run ci.yml --ref <branch> -f integration_grep='WINDOW-LIFECYCLE|TRAY-SHOW-HIDE'`. This optional regex only narrows manual runs; empty input and push/PR CI still run the full guardrail.
 
 The Apple TV guardrail in `tests/integration/apple-tv.spec.ts` uses the independent
 `emulator/apple-tv-receiver.ts` receiver with the actual Electron app: both
@@ -110,7 +112,8 @@ The matching cloud native-package runners install NSIS/DEB and boot the installe
 executable with `scripts/native-installed-smoke.mjs`. This is explicitly a
 **returning-profile** boot: isolated user data contains only an ordinary
 acknowledged `onboarding.json` fixture, not integration configuration. Linux uses
-a real keyring and Openbox under Xvfb, not GNOME Shell; no sandbox-disabling switch
+a real keyring and Openbox under Xvfb, not GNOME Shell; the workflow checks the
+WM's `_NET_SUPPORTING_WM_CHECK` readiness and cleans it up on exit. No sandbox-disabling switch
 is used. Checks cover actual window styles/minimize/restore, Windows Start Menu
 shortcut targets, Linux desktop-entry validity and X11 no-SKIP_TASKBAR policy,
 Settings, encrypted-storage availability, and new-profile reporting preferences enabled by default but unavailable without public keys.
