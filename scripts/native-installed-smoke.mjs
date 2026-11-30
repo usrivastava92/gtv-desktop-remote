@@ -38,7 +38,11 @@ try {
       userData: app.getPath('userData'),
       visible: window.isVisible(),
       minimized: window.isMinimized(),
-      handle: handle.readBigUInt64LE().toString(),
+      // X11 window IDs can be 32-bit even on a 64-bit host.
+      handle:
+        handle.length === 4
+          ? handle.readUInt32LE().toString()
+          : handle.readBigUInt64LE().toString(),
       backend: process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : null,
       encryption,
       integrationConfig: process.env.GTV_INTEGRATION_CONFIG ?? null,

@@ -13,7 +13,7 @@
         ]
       }
     ],
-    "@semantic-release/release-notes-generator",
+    "./scripts/generate-release-notes.mjs",
     ["@semantic-release/npm", { "npmPublish": false }],
     [
       "@semantic-release/git",
