@@ -97,7 +97,7 @@ jobs:
           test "$EXPORTED" = "${APT_SIGNING_FINGERPRINT^^}"
           gpg --batch --homedir "$RUNNER_TEMP/apt-verify" --verify apt-site/dists/stable/InRelease
           gpg --batch --homedir "$RUNNER_TEMP/apt-verify" --verify apt-site/dists/stable/Release.gpg apt-site/dists/stable/Release
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: apt-site
       - name: Remove private key material
